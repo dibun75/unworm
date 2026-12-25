@@ -1,0 +1,14 @@
+[package]
+name = "unworm"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.74"
+description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. First command: a read-only credential inventory."
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["security", "incident-response", "credentials", "supply-chain", "cli"]
+categories = ["command-line-utilities"]
+include = ["/src/**", "/tests/**", "/README.md", "/LICENSE"]
+
+[lints.rust]
+unsafe_code = "forbid"
