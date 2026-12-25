@@ -1,7 +1,8 @@
 # unworm
 
 A local-only incident kit for developer machines hit by credential-stealing
-supply-chain worms. Early development: version 0.0.1 has one command.
+supply-chain worms. Early development. Version 0.0.1 has only `inventory`;
+`check` and `respond` are in the source but not released.
 
 ## `unworm inventory`
 
@@ -24,10 +25,39 @@ variables, are not detected.
 `--projects` goes 8 folders deep, does not follow symbolic links, and skips
 `.git`, `node_modules`, `target`, `.venv` and `venv`.
 
+## `unworm check`
+
+Looks for published signs of Shai-Hulud, Mini Shai-Hulud and ChainDrop, and for
+things that run automatically: shell files, LaunchAgents, systemd user units,
+crontab, git hooks, and Claude Code and VS Code project settings.
+
+```
+unworm check --projects ~/code
+unworm check --projects ~/code --advisories ~/osv-npm
+```
+
+It is read-only and makes no network calls. It has to read these files, but it
+only shows paths, line numbers and reasons, never their contents.
+
+`--advisories` compares lockfiles (npm, Yarn, pnpm, Bun) and installed npm
+packages with [OSV](https://osv.dev) malicious-package records that you have
+downloaded. Without it, packages are not compared with any list.
+
+Worms change their file names. Finding nothing is not proof that a machine is
+clean. Package manager caches, PyPI packages and binary `bun.lockb` files are
+not checked.
+
+## `unworm respond`
+
+Runs the check and prints a plan in a safe order: isolate, save evidence,
+remove, confirm, rotate, audit. It changes nothing; you run the steps yourself.
+The order matters because some worms destroy files when a stolen token is
+revoked.
+
 ## Planned
 
-`check` (offline infection scan), `respond` (guided containment and rotation in
-a safe order) and `audit`. None of these exist yet.
+Carrying out the response steps with confirmation, checking tokens with their
+providers, and `audit`.
 
 ## Licence
 

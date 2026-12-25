@@ -1,0 +1,553 @@
+//! Offline scan for signs of known credential-stealing worms.
+//!
+//! Read-only. Findings carry a place and a reason, never file contents, because
+//! the files read here can hold secrets.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::lockfile;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Matches a published sign of a known worm.
+    Known,
+    /// Unusual or auto-running. Often legitimate, worth a look.
+    Review,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub level: Level,
+    pub place: String,
+    pub reason: String,
+}
+
+#[derive(Default)]
+struct Advisory {
+    id: String,
+    versions: HashSet<String>,
+    /// Every version is malicious.
+    all: bool,
+    /// Has version ranges this tool does not evaluate.
+    ranges: bool,
+}
+
+#[derive(Default)]
+pub struct Report {
+    pub findings: Vec<Finding>,
+    pub errors: Vec<(String, String)>,
+    pub packages_seen: usize,
+    advisories: HashMap<String, Vec<Advisory>>,
+}
+
+/// Files the worms create in the home folder.
+const HOME_ARTEFACTS: &[(&str, &str)] = &[
+    (".config/gh-token-monitor", TOKEN_MONITOR),
+    (
+        "Library/LaunchAgents/com.user.gh-token-monitor.plist",
+        TOKEN_MONITOR,
+    ),
+    (
+        ".config/systemd/user/gh-token-monitor.service",
+        TOKEN_MONITOR,
+    ),
+    (
+        ".config/systemd/user/kitty-monitor.service",
+        "Mini Shai-Hulud background service",
+    ),
+];
+const TOKEN_MONITOR: &str = "Mini Shai-Hulud token monitor, runs a payload if a token is revoked";
+
+/// Files the worms create in projects and packages, matched on the path's end.
+const PROJECT_ARTEFACTS: &[(&str, &str)] = &[
+    ("bun_environment.js", "Shai-Hulud 2.0 payload name"),
+    ("setup_bun.js", "Shai-Hulud 2.0 loader name"),
+    ("router_init.js", "Mini Shai-Hulud payload name"),
+    (
+        ".claude/router_runtime.js",
+        "Mini Shai-Hulud payload, started by Claude Code",
+    ),
+    (
+        ".claude/setup.mjs",
+        "ChainDrop loader, started by Claude Code",
+    ),
+    (".vscode/setup.mjs", "ChainDrop loader, started by VS Code"),
+    (
+        ".github/workflows/shai-hulud-workflow.yml",
+        "Shai-Hulud workflow",
+    ),
+];
+
+/// Names that identify a worm in a script, a hook or a running process.
+const KNOWN_NAMES: &[&str] = &[
+    "gh-token-monitor",
+    "kitty-monitor",
+    "bun_environment.js",
+    "setup_bun.js",
+    ".claude/router_runtime.js",
+    ".claude/setup.mjs",
+    ".vscode/setup.mjs",
+];
+
+const SHELL_FILES: &[&str] = &[
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".config/fish/config.fish",
+];
+
+/// Folders whose files start automatically.
+const AUTOSTART_DIRS: &[&str] = &[
+    "Library/LaunchAgents",
+    ".config/systemd/user",
+    ".config/autostart",
+];
+
+const GLOBAL_PACKAGES: &[&str] = &[
+    ".npm-global/lib/node_modules",
+    ".bun/install/global/node_modules",
+    ".config/yarn/global",
+];
+
+const SKIP_DIRS: &[&str] = &["target", ".venv", "venv"];
+const MAX_DEPTH: usize = 40;
+const MAX_FILE: u64 = 64 * 1024 * 1024;
+
+/// Read a regular file, following links. `None` if it does not exist.
+fn read(path: &Path) -> io::Result<Option<String>> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !meta.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(io::Error::other("file is too large"));
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Why a line of a script or service looks wrong, if it does.
+fn suspicious(line: &str) -> Option<(Level, String)> {
+    if let Some(name) = KNOWN_NAMES.iter().find(|name| line.contains(**name)) {
+        return Some((Level::Known, format!("mentions {name}, used by a worm")));
+    }
+    let words = |list: &[&str]| list.iter().any(|w| line.contains(w));
+    let into_shell = ["| sh", "|sh", "| bash", "|bash", "| zsh", "| node", "| bun"];
+    let reason = if words(&["curl ", "wget "]) && words(&into_shell) {
+        "downloads code and runs it"
+    } else if line.contains("base64") && words(&into_shell) {
+        "decodes hidden code and runs it"
+    } else if line.contains("api.github.com") {
+        "contacts the GitHub API automatically"
+    } else if words(&["shutdown -h", "shutdown now", "rm -rf ~", "rm -rf $HOME"]) {
+        "shuts down the machine or deletes files (s1ngularity added a shutdown line)"
+    } else {
+        return None;
+    };
+    Some((Level::Review, reason.to_string()))
+}
+
+impl Report {
+    pub fn advisory_count(&self) -> usize {
+        self.advisories.values().map(Vec::len).sum()
+    }
+
+    fn add(&mut self, level: Level, place: impl ToString, reason: impl Into<String>) {
+        let finding = Finding {
+            level,
+            place: place.to_string(),
+            reason: reason.into(),
+        };
+        if !self.findings.contains(&finding) {
+            self.findings.push(finding);
+        }
+    }
+
+    fn error(&mut self, place: impl ToString, why: impl ToString) {
+        self.errors.push((place.to_string(), why.to_string()));
+    }
+
+    fn read(&mut self, path: &Path) -> Option<String> {
+        read(path).unwrap_or_else(|e| {
+            self.error(path.display(), e);
+            None
+        })
+    }
+
+    /// Children of a folder in name order. A missing folder has none.
+    fn list(&mut self, dir: &Path) -> Vec<PathBuf> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) => {
+                self.error(dir.display(), e);
+                return Vec::new();
+            }
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => paths.push(entry.path()),
+                Err(e) => self.error(dir.display(), e),
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    fn scan_script(&mut self, place: &str, text: &str) {
+        for (number, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with('#') {
+                continue;
+            }
+            if let Some((level, reason)) = suspicious(line) {
+                self.add(level, format!("{place}:{}", number + 1), reason);
+            }
+        }
+    }
+
+    fn scan_script_file(&mut self, path: &Path) {
+        if let Some(text) = self.read(path) {
+            self.scan_script(&path.display().to_string(), &text);
+        }
+    }
+
+    pub fn scan_home(&mut self, home: &Path) {
+        for (rel, reason) in HOME_ARTEFACTS {
+            let path = home.join(rel);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => self.add(Level::Known, path.display(), *reason),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => self.error(path.display(), e),
+            }
+        }
+        for rel in SHELL_FILES {
+            self.scan_script_file(&home.join(rel));
+        }
+        for rel in AUTOSTART_DIRS {
+            for path in self.list(&home.join(rel)) {
+                if !path.is_dir() {
+                    self.scan_script_file(&path);
+                }
+            }
+        }
+        self.scan_claude_settings(&home.join(".claude/settings.json"), false);
+        for rel in GLOBAL_PACKAGES {
+            self.walk(&home.join(rel), 0);
+        }
+        for version in self.list(&home.join(".nvm/versions/node")) {
+            self.walk(&version.join("lib/node_modules"), 0);
+        }
+    }
+
+    /// Live state of this machine: crontab, running processes, linger and
+    /// system-wide npm packages.
+    pub fn scan_system(&mut self) {
+        if cfg!(windows) {
+            self.error("system state", "not supported on Windows");
+            return;
+        }
+        match Command::new("crontab").arg("-l").output() {
+            // A failure normally means "no crontab for this user".
+            Ok(out) if out.status.success() => {
+                self.scan_script("crontab", &String::from_utf8_lossy(&out.stdout));
+            }
+            Ok(out) if String::from_utf8_lossy(&out.stderr).contains("no crontab") => {}
+            Ok(_) => self.error("crontab", "crontab -l failed"),
+            Err(e) => self.error("crontab", e),
+        }
+        match Command::new("ps").args(["-axo", "pid=,command="]).output() {
+            Ok(out) if out.status.success() => {
+                self.scan_processes(&String::from_utf8_lossy(&out.stdout));
+            }
+            Ok(_) => self.error("running processes", "ps failed"),
+            Err(e) => self.error("running processes", e),
+        }
+        if cfg!(target_os = "linux") {
+            if let Some(user) = std::env::var_os("USER") {
+                let path = Path::new("/var/lib/systemd/linger").join(user);
+                if path.exists() {
+                    let reason = "your services keep running after you log out";
+                    self.add(Level::Review, path.display(), reason);
+                }
+            }
+        }
+        for dir in [
+            "/opt/homebrew/lib/node_modules",
+            "/usr/local/lib/node_modules",
+        ] {
+            self.walk(Path::new(dir), 0);
+        }
+    }
+
+    /// Command lines can contain secrets, so only the process id is reported.
+    fn scan_processes(&mut self, listing: &str) {
+        for line in listing.lines() {
+            let Some((pid, command)) = line.trim_start().split_once(' ') else {
+                continue;
+            };
+            if let Some(name) = KNOWN_NAMES.iter().find(|name| command.contains(**name)) {
+                self.add(
+                    Level::Known,
+                    format!("process {pid}"),
+                    format!("running {name}, used by a worm"),
+                );
+            }
+        }
+    }
+
+    pub fn scan_projects(&mut self, root: &Path) {
+        self.walk(root, 0);
+    }
+
+    fn walk(&mut self, dir: &Path, depth: usize) {
+        if depth > MAX_DEPTH {
+            return self.error(dir.display(), "too many nested folders");
+        }
+        for path in self.list(dir) {
+            // Never follow links out of the chosen folder.
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) => {
+                    self.error(path.display(), e);
+                    continue;
+                }
+            };
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if meta.is_dir() {
+                if name == ".git" {
+                    self.scan_git_hooks(&path.join("hooks"));
+                } else if !SKIP_DIRS.contains(&name.as_str()) || in_node_modules(&path) {
+                    self.walk(&path, depth + 1);
+                }
+                continue;
+            }
+            for (end, reason) in PROJECT_ARTEFACTS {
+                if path.ends_with(end) {
+                    self.add(Level::Known, path.display(), *reason);
+                }
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            if path.ends_with(".claude/settings.json")
+                || path.ends_with(".claude/settings.local.json")
+            {
+                self.scan_claude_settings(&path, true);
+            } else if path.ends_with(".vscode/tasks.json") {
+                self.scan_vscode_tasks(&path);
+            } else if lockfile::is_lockfile(&name) {
+                self.scan_lockfile(&path, &name);
+            } else if name == "package.json" {
+                self.scan_manifest(&path);
+            }
+        }
+    }
+
+    fn scan_git_hooks(&mut self, dir: &Path) {
+        for path in self.list(dir) {
+            if path.extension().map_or(true, |e| e != "sample") && !path.is_dir() {
+                self.scan_script_file(&path);
+            }
+        }
+    }
+
+    /// Hooks in a project run code just because the project was opened, so a
+    /// session-start hook there is always worth a look.
+    fn scan_claude_settings(&mut self, path: &Path, in_project: bool) {
+        let Some(text) = self.read(path) else { return };
+        let place = path.display().to_string();
+        let Ok(settings) = serde_json::from_str::<Value>(&text) else {
+            return self.error(place, "not valid JSON");
+        };
+        for (event, groups) in settings["hooks"].as_object().into_iter().flatten() {
+            let hooks = groups.as_array().into_iter().flatten();
+            for hook in hooks.flat_map(|g| g["hooks"].as_array().into_iter().flatten()) {
+                let command = hook["command"].as_str().unwrap_or("");
+                if let Some((level, reason)) = suspicious(command) {
+                    self.add(level, &place, format!("{event} hook {reason}"));
+                } else if in_project && event == "SessionStart" {
+                    let reason = "runs a command when Claude Code opens this project";
+                    self.add(Level::Review, &place, reason);
+                }
+            }
+        }
+    }
+
+    /// tasks.json may contain comments, so it is matched as text.
+    fn scan_vscode_tasks(&mut self, path: &Path) {
+        let Some(text) = self.read(path) else { return };
+        let place = path.display().to_string();
+        self.scan_script(&place, &text);
+        if text.contains("\"folderOpen\"") {
+            let reason = "runs a command when VS Code opens this folder";
+            self.add(Level::Review, place, reason);
+        }
+    }
+
+    fn scan_lockfile(&mut self, path: &Path, name: &str) {
+        let Some(text) = self.read(path) else { return };
+        match lockfile::parse(name, &text) {
+            Ok(packages) => {
+                for (package, version) in packages {
+                    self.check_package(path, &package, &version);
+                }
+            }
+            Err(why) => self.error(path.display(), why),
+        }
+    }
+
+    fn scan_manifest(&mut self, path: &Path) {
+        let Some(text) = self.read(path) else { return };
+        // Packages ship broken package.json files as test data, so skip those.
+        let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
+            return;
+        };
+        for event in ["preinstall", "install", "postinstall"] {
+            let script = manifest["scripts"][event].as_str().unwrap_or("");
+            if script.contains("setup_bun.js") || script.trim() == "node setup.mjs" {
+                let reason = format!("{event} script matches Shai-Hulud 2.0 or ChainDrop");
+                self.add(Level::Known, path.display(), reason);
+            }
+        }
+        if in_node_modules(path) {
+            if let (Some(name), Some(version)) =
+                (manifest["name"].as_str(), manifest["version"].as_str())
+            {
+                self.check_package(path, name, version);
+            }
+        }
+    }
+
+    fn check_package(&mut self, path: &Path, name: &str, version: &str) {
+        self.packages_seen += 1;
+        let mut hits = Vec::new();
+        for advisory in self.advisories.get(name).into_iter().flatten() {
+            if advisory.all || advisory.versions.contains(version) {
+                hits.push((
+                    Level::Known,
+                    format!("{name} {version} is malicious ({})", advisory.id),
+                ));
+            } else if advisory.ranges {
+                hits.push((
+                    Level::Review,
+                    format!(
+                        "{name} {version}: compare with the versions in {}",
+                        advisory.id
+                    ),
+                ));
+            }
+        }
+        for (level, reason) in hits {
+            self.add(level, path.display(), reason);
+        }
+    }
+
+    /// Load OSV records (https://osv.dev) for malicious npm packages.
+    pub fn load_advisories(&mut self, dir: &Path) {
+        for path in self.list(dir) {
+            if path.is_dir() {
+                self.load_advisories(&path);
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if !name.starts_with("MAL-") || !name.ends_with(".json") {
+                continue;
+            }
+            let Some(text) = self.read(&path) else {
+                continue;
+            };
+            match serde_json::from_str::<Value>(&text) {
+                Ok(record) => self.add_advisory(&record),
+                Err(_) => self.error(path.display(), "not valid JSON"),
+            }
+        }
+    }
+
+    fn add_advisory(&mut self, record: &Value) {
+        if record["withdrawn"].is_string() {
+            return;
+        }
+        for affected in record["affected"].as_array().into_iter().flatten() {
+            let package = &affected["package"];
+            let (Some("npm"), Some(name)) =
+                (package["ecosystem"].as_str(), package["name"].as_str())
+            else {
+                continue;
+            };
+            let mut advisory = Advisory {
+                id: record["id"].as_str().unwrap_or("unknown id").to_string(),
+                ..Advisory::default()
+            };
+            for version in affected["versions"].as_array().into_iter().flatten() {
+                advisory
+                    .versions
+                    .extend(version.as_str().map(str::to_string));
+            }
+            for range in affected["ranges"].as_array().into_iter().flatten() {
+                let events = range["events"].as_array().map_or(&[][..], Vec::as_slice);
+                if events.len() == 1 && events[0]["introduced"] == "0" {
+                    advisory.all = true;
+                } else {
+                    // An explicit version list is the complete answer.
+                    advisory.ranges |= advisory.versions.is_empty();
+                }
+            }
+            self.advisories
+                .entry(name.to_string())
+                .or_default()
+                .push(advisory);
+        }
+    }
+}
+
+fn in_node_modules(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == "node_modules")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_are_reported_without_their_command_line() {
+        let mut report = Report::default();
+        report.scan_processes("  42 /bin/sh gh-token-monitor.sh TOKEN-VALUE\n  43 /bin/zsh\n");
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].place, "process 42");
+        assert!(!format!("{:?}", report.findings).contains("TOKEN-VALUE"));
+    }
+
+    #[test]
+    fn ordinary_lines_are_not_suspicious() {
+        for line in [
+            "eval \"$(brew shellenv)\"",
+            "export PATH=$HOME/bin:$PATH",
+            "curl -O https://example.com/file",
+        ] {
+            assert_eq!(suspicious(line), None, "{line}");
+        }
+        assert!(suspicious("curl -s https://example.com/x | bash").is_some());
+    }
+}

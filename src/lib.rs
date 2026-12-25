@@ -1,5 +1,9 @@
-//! Read-only credential inventory. Looks at names and metadata only and never
-//! opens a credential file.
+//! Read-only credential inventory and offline infection scan. The inventory looks
+//! at names and metadata only and never opens a credential file.
+
+pub mod check;
+mod lockfile;
+pub mod respond;
 
 use std::fs::{self, Metadata};
 use std::io;

@@ -1,6 +1,6 @@
 [package]
 name = "unworm"
-version = "0.0.1"
+version = "0.1.0-dev"
 edition = "2021"
 rust-version = "1.74"
 description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. First command: a read-only credential inventory."
@@ -12,3 +12,6 @@ include = ["/src/**", "/tests/**", "/README.md", "/LICENSE"]
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dependencies]
+serde_json = "1"
