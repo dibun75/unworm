@@ -1,8 +1,9 @@
 {
-  "name": "unworm",
+  "name": "@dibun/unworm",
   "version": "0.0.1",
   "description": "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. First command: a read-only credential inventory.",
   "license": "Apache-2.0",
+  "publishConfig": { "access": "public" },
   "keywords": ["security", "incident-response", "credentials", "supply-chain", "cli"],
   "bin": { "unworm": "bin/unworm.js" },
   "files": ["bin"],
