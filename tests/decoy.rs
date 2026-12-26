@@ -93,6 +93,8 @@ fn a_reader_that_puts_the_time_back_is_noticed() {
     let home = Home::placed("hide");
     let decoy = home.path(".env");
     let before = fs::metadata(&decoy).unwrap();
+    // Linux keeps change times in steps of a few milliseconds.
+    std::thread::sleep(std::time::Duration::from_millis(50));
     fs::read(&decoy).unwrap();
     let times = FileTimes::new()
         .set_accessed(before.accessed().unwrap())

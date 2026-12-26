@@ -41,8 +41,8 @@ disconnected and copy the `unworm` program over from a clean one.
 | Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
 | Windows | Not supported |
 
-On Linux, the checks added in 0.2.0 (Python packages, package caches, desktop
-keyrings and Miasma) were tested on Debian 13 on ARM only.
+The automated tests pass on all of the Linux systems above. The Intel machine was
+an emulated one. Desktop keyrings were tested on Debian 13 on ARM only.
 
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
