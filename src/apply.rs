@@ -2,7 +2,7 @@
 //! Files are moved aside, never deleted.
 
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::sleep;
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::check::{is_worm_process, Finding, Level};
 use crate::respond::{file_of, steps, systemd_unit, unload_text};
+use crate::{clean, system};
 
 const MANIFEST: &str = "manifest.json";
 
@@ -60,7 +61,18 @@ fn copy(from: &Path, to: &Path, name: &str, sums: &mut String) -> io::Result<()>
             copy(&entry.path(), &to.join(&child), &child_name, sums)?;
         }
     } else if meta.is_file() {
-        let bytes = fs::read(from)?;
+        let mut file = fs::File::open(from)?;
+        // A worm that still runs could have put a link here since the check above.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let opened = file.metadata()?;
+            if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
+                return Err(io::Error::other("a file changed while it was being copied"));
+            }
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
         // Not executable, readable only by this user.
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -93,7 +105,7 @@ impl<R: BufRead, W: Write> Session<R, W> {
 
     /// Only "y" or "yes" is a yes. The end of the input is a no.
     fn ask(&mut self, question: &str) -> io::Result<bool> {
-        write!(self.output, "{question} [y/N] ")?;
+        write!(self.output, "{} [y/N] ", clean(question))?;
         self.output.flush()?;
         let mut answer = String::new();
         self.input.read_line(&mut answer)?;
@@ -106,10 +118,10 @@ impl<R: BufRead, W: Write> Session<R, W> {
 
     fn done(&mut self, result: Result<String, String>) -> io::Result<()> {
         match result {
-            Ok(text) => writeln!(self.output, "  Done: {text}"),
+            Ok(text) => writeln!(self.output, "  Done: {}", clean(&text)),
             Err(text) => {
                 self.problems += 1;
-                writeln!(self.output, "  FAILED: {text}")
+                writeln!(self.output, "  FAILED: {}", clean(&text))
             }
         }
     }
@@ -148,7 +160,12 @@ impl<R: BufRead, W: Write> Session<R, W> {
                 let failed = result.is_err();
                 self.done(
                     result
-                        .map(|()| format!("evidence saved in {dir:?}, keep it private"))
+                        .map(|()| {
+                            format!(
+                                "evidence saved in {dir:?}. It can contain live secrets: keep it \
+                                 private, and delete it once you no longer need it"
+                            )
+                        })
                         .map_err(|e| format!("could not save all evidence: {e}")),
                 )?;
                 if failed {
@@ -280,10 +297,10 @@ fn run(command: &mut Command) -> Result<String, String> {
 
 fn unload(path: &str) -> Result<String, String> {
     if let Some(unit) = systemd_unit(path) {
-        run(Command::new("systemctl").args(["--user", "disable", "--now", "--", unit]))?;
+        run(system("systemctl").args(["--user", "disable", "--now", "--", unit]))?;
     } else {
-        let user = run(Command::new("id").arg("-u"))?;
-        run(Command::new("launchctl")
+        let user = run(system("id").arg("-u"))?;
+        run(system("launchctl")
             .arg("bootout")
             .arg(format!("gui/{user}"))
             .arg(path))?;
@@ -296,7 +313,7 @@ fn kill(pid: &str) -> Result<String, String> {
     if !running()? {
         return Ok("it had already stopped".to_string());
     }
-    run(Command::new("kill").arg(pid))?;
+    run(system("kill").arg(pid))?;
     for _ in 0..20 {
         if !running()? {
             return Ok("process stopped".to_string());

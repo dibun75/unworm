@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::check::{Finding, Level};
+use crate::clean;
 use crate::lockfile::is_lockfile;
 
 /// Where to replace each kind of credential, most urgent first. npm comes first
@@ -32,7 +33,7 @@ const ROTATE: &[(&[&str], &str)] = &[
 ];
 
 fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
+    format!("'{}'", clean(text).replace('\'', "'\\''"))
 }
 
 /// The file of a place such as `/h/.zshrc:3`.

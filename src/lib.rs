@@ -12,6 +12,28 @@ pub mod verify;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Removes characters that could move the cursor, change colours or reorder
+/// text, so that names from scanned files cannot hide or fake output.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+        .collect()
+}
+
+/// A system command from its fixed location. PATH is not used, because a worm
+/// can change it to put a fake command first.
+pub(crate) fn system(name: &str) -> Command {
+    let folders = ["/usr/bin", "/bin", "/run/current-system/sw/bin"];
+    let found = folders.iter().map(|dir| Path::new(dir).join(name));
+    let found = found.into_iter().find(|path| path.exists());
+    Command::new(found.unwrap_or_else(|| Path::new(folders[0]).join(name)))
+}
 
 /// Known credential locations, relative to the home folder.
 const KNOWN: &[(&str, &str)] = &[
@@ -187,6 +209,18 @@ fn walk(dir: &Path, depth: usize, report: &mut Report) {
             }
         } else if let Some(kind) = project_kind(&name) {
             report.add(kind, path, &meta);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_commands_do_not_depend_on_path() {
+        for name in ["id", "not-a-command"] {
+            assert!(Path::new(system(name).get_program()).is_absolute());
         }
     }
 }

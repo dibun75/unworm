@@ -95,6 +95,19 @@ During an incident, run it from a clean device.
 
 Network isolation, `--verify` for more providers, and `audit` for AWS.
 
+## Privacy
+
+Unworm has no telemetry, accounts or server. Nothing it finds is sent to its
+authors or anyone else.
+
+- `inventory`, `check`, `respond` and `undo` make no network calls.
+- `inventory --verify` and `audit` run your own `gh` and `npm` commands, which
+  contact github.com and npmjs.com with the logins you already have.
+- `respond --apply` saves copies of the worm's files, and of files it changed, in
+  `~/unworm-evidence-…`. Only you can open that folder, but the copies can
+  contain live secrets. Delete it, and `~/unworm-quarantine-…`, once you no
+  longer need them.
+
 ## Trying it safely
 
 From a source checkout, this plants harmless worm traces in a new folder and

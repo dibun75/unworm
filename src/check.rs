@@ -7,11 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::Value;
 
-use crate::lockfile;
+use crate::{clean, lockfile, system};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -174,9 +173,7 @@ fn processes() -> io::Result<String> {
 
 #[cfg(not(target_os = "linux"))]
 fn processes() -> io::Result<String> {
-    let out = Command::new("ps")
-        .args(["-axo", "pid=,command="])
-        .output()?;
+    let out = system("ps").args(["-axo", "pid=,command="]).output()?;
     if !out.status.success() {
         return Err(io::Error::other("ps failed"));
     }
@@ -218,7 +215,8 @@ impl Report {
         let finding = Finding {
             level,
             place: place.to_string(),
-            reason: reason.into(),
+            // Package names and versions come from scanned files.
+            reason: clean(&reason.into()),
         };
         if !self.findings.contains(&finding) {
             self.findings.push(finding);
@@ -309,7 +307,7 @@ impl Report {
             self.error("system state", "not supported on Windows");
             return;
         }
-        match Command::new("crontab").arg("-l").output() {
+        match system("crontab").arg("-l").output() {
             // A failure normally means "no crontab for this user".
             Ok(out) if out.status.success() => {
                 self.scan_script("crontab", &String::from_utf8_lossy(&out.stdout));

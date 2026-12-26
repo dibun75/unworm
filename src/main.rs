@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use unworm::apply;
 use unworm::audit::{self, Audit};
 use unworm::check::{self, Level};
+use unworm::clean;
 use unworm::verify::{self, State};
 
 const USAGE: &str = "\
@@ -32,7 +33,8 @@ audit      Lists what was done in your name on GitHub or npm since that day.
            Sends read-only requests through your own gh and npm logins.
 
 Only respond --apply and undo change anything. Only audit and
-inventory --verify use the network.
+inventory --verify use the network. Do not run those two on a machine that may be
+infected: a worm could have replaced gh or npm. Use a clean device.
 
 Options:
   --home DIR        Check this home folder instead of yours
@@ -178,7 +180,7 @@ fn inventory(options: &Options) -> ExitCode {
                     ("unknown", text)
                 }
             };
-            let text: String = text.chars().filter(|c| !c.is_control()).collect();
+            let text = clean(&text);
             println!("{name:<16} {label:<9} {text}");
         }
         println!("Not asked: every other login in the list.");
@@ -229,7 +231,7 @@ fn run_audit(args: &[OsString]) -> ExitCode {
             }
             Err(e) => {
                 incomplete = true;
-                eprintln!("unworm: cannot ask {provider}: {e}");
+                eprintln!("unworm: cannot ask {provider}: {}", clean(&e));
             }
         }
         println!("Also check these pages yourself:");
@@ -274,7 +276,7 @@ fn print_audit(provider: &str, since: &str, audit: &Audit) {
             Level::Review => "",
         };
         // Names come from the provider, so control characters are removed.
-        let text: String = entry.text.chars().filter(|c| !c.is_control()).collect();
+        let text = clean(&entry.text);
         println!("{:<24} {label:<10} {text}", entry.time);
     }
     println!(
@@ -282,7 +284,7 @@ fn print_audit(provider: &str, since: &str, audit: &Audit) {
         audit.entries.len()
     );
     for (what, why) in &audit.errors {
-        eprintln!("not fully checked: {what}: {why}");
+        eprintln!("not fully checked: {}: {}", clean(what), clean(why));
     }
 }
 
