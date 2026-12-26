@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unworm: get a worm off your dev machine, in the right order</title>
+<meta name="description" content="A free, open-source command-line tool for Mac and Linux. It lists the credentials a supply-chain worm could have taken, looks for traces of known worms, and walks you through a safe response.">
+<link rel="canonical" href="https://unworm.dev/">
+<meta property="og:title" content="Unworm: get the worm out, in the right order">
+<meta property="og:description" content="A local-only incident kit for developer machines hit by credential-stealing worms.">
+<meta property="og:image" content="https://unworm.dev/img/share.png">
+<meta property="og:url" content="https://unworm.dev/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#DCE8F0">
+<link rel="icon" href="img/icon.png" type="image/png">
+<link rel="preload" href="fonts/display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="name" href="/">Unworm</a>
+  <nav aria-label="Main">
+    <a href="#order">Six steps</a>
+    <a href="#limits">Limits</a>
+    <a href="https://github.com/dibun75/unworm">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero wrap">
+  <div class="hero-text">
+    <h1>Get the worm out, in the right order.</h1>
+    <p class="lead">Some npm packages carry worms that steal your keys and spread in your name. Unworm is a free command-line tool that shows what a worm could have taken, looks for its traces, and walks you through a safe response.</p>
+    <div class="install" id="install">
+      <fieldset>
+        <legend>Install with</legend>
+        <input type="radio" name="how" id="npm" checked><label for="npm">npm</label>
+        <input type="radio" name="how" id="brew"><label for="brew">Homebrew</label>
+        <input type="radio" name="how" id="cargo"><label for="cargo">Cargo</label>
+        <input type="radio" name="how" id="pipx"><label for="pipx">pipx</label>
+        <pre class="for-npm" tabindex="0"><code>npm install -g @dibun/unworm</code></pre>
+        <pre class="for-brew" tabindex="0"><code>brew tap dibun75/unworm https://github.com/dibun75/unworm
+brew install dibun75/unworm/unworm</code></pre>
+        <pre class="for-cargo" tabindex="0"><code>cargo install unworm</code></pre>
+        <pre class="for-pipx" tabindex="0"><code>pipx install unworm</code></pre>
+      </fieldset>
+      <p class="note">For macOS and Linux. Install it before you need it.</p>
+    </div>
+  </div>
+  <picture class="hero-art">
+    <source srcset="img/parcel.webp" media="(prefers-reduced-motion: reduce), (max-width: 56rem)">
+    <img src="img/parcel-loop.webp" width="900" height="780" alt="A pink worm climbing out of a cardboard parcel labelled node_modules, its tail next to two keys.">
+  </picture>
+</section>
+
+<section class="now" aria-labelledby="now-title">
+  <div class="wrap">
+    <h2 id="now-title">Think you have one right now?</h2>
+    <p><strong>Turn off Wi-Fi and unplug the network cable. Don’t revoke your tokens yet.</strong> Some of these worms destroy files when a stolen token stops working. Copy Unworm over from a clean machine, then run <code>unworm respond</code>.</p>
+  </div>
+</section>
+
+<section class="pair wrap">
+  <img src="img/keys.webp" width="1500" height="1150" loading="lazy" alt="A ring of five keys with paper tags: .npmrc, id_ed25519, aws/credentials, gh/hosts.yml and .env.">
+  <div>
+    <h2>See which keys were within reach</h2>
+    <p><code>unworm inventory</code> lists the places on your machine where developer credentials are usually kept, and flags files that other users can read.</p>
+    <p>It checks names and permissions only. It never opens a credential file, so it can’t leak what’s inside.</p>
+  </div>
+</section>
+
+<section class="check wrap">
+  <div>
+    <h2>Look for its traces</h2>
+    <p><code>unworm check</code> looks for published signs of Shai-Hulud, Mini Shai-Hulud and ChainDrop. It also checks what starts by itself: shell files, background services, git hooks, and Claude Code and VS Code settings.</p>
+    <p>Give it a downloaded list of <a href="https://osv.dev">known malicious packages</a> and it compares your lockfiles with that too. It changes nothing and makes no network calls.</p>
+  </div>
+  <figure>
+    <pre tabindex="0"><code><b>$ unworm check --projects ~/code \
+    --advisories ~/osv</b>
+KNOWN SIGN  "code/shop/node_modules/
+             fake-worm-package/setup_bun.js"
+            Shai-Hulud 2.0 loader name
+KNOWN SIGN  "code/shop/package-lock.json"
+            fake-worm-package 1.0.1 is malicious
+
+10 known worm sign(s), 0 item(s) to review.
+<mark>Do NOT revoke or rotate tokens yet</mark></code></pre>
+    <figcaption>Shortened output from the harmless practice worm in the repository.</figcaption>
+  </figure>
+</section>
+
+<section class="order" id="order" aria-labelledby="order-title">
+  <div class="wrap">
+    <h2 id="order-title">Six steps, and the order matters</h2>
+    <p class="lead"><code>unworm respond</code> prints this plan for your machine and changes nothing. Add <code>--apply</code> and it does steps 2 and 3 with you, asking before each action.</p>
+    <div class="trail">
+      <img src="img/trail.webp" width="480" height="3000" loading="lazy" alt="">
+      <ol>
+        <li><h3>Disconnect</h3><p>Turn Wi-Fi off and unplug the network cable. Leave the machine on.</p></li>
+        <li><h3>Save the evidence</h3><p>Unworm copies the worm’s files to a private folder and records their hashes, so you can show later what happened.</p></li>
+        <li><h3>Remove the worm</h3><p>Unworm stops its services and processes, then moves its files into quarantine. It lists the shared files, such as <code>.zshrc</code>, for you to edit yourself.</p></li>
+        <li><h3>Confirm it’s gone</h3><p>Restart and run <code>unworm check</code> again. If a worm’s code ran here, reinstalling the system is safer than cleaning it.</p></li>
+        <li><h3>Replace your keys</h3><p>On a clean device, create each new credential, switch to it, and only then revoke the old one.</p></li>
+        <li><h3>Check what it did in your name</h3><p>Also on a clean device, <code>unworm audit</code> lists recent activity on your GitHub and npm accounts. You decide what you recognise.</p></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="pair flip wrap">
+  <img src="img/jar.webp" width="1000" height="1200" loading="lazy" alt="The worm coiled up in a sealed glass jar. The label says: quarantine, moved, not deleted.">
+  <div>
+    <h2>Caught, not deleted</h2>
+    <p>Quarantined files are moved, never erased. If Unworm takes something it shouldn’t have, <code>unworm undo</code> puts the files back where they were.</p>
+    <p>There is no account, no server and no tracking. Nothing it finds is sent to us or anyone else. Only <code>audit</code> and <code>inventory --verify</code> go online, through your own <code>gh</code> and <code>npm</code> logins, and Unworm never reads the tokens.</p>
+  </div>
+</section>
+
+<section class="limits wrap" id="limits">
+  <h2>What it can’t promise</h2>
+  <ul>
+    <li><strong>A clean result is not proof.</strong> Worms change their file names, and Unworm finds the signs it knows.</li>
+    <li><strong>It is an early version.</strong> It has been tested only against harmless imitations, never a live worm.</li>
+    <li><strong>It doesn’t see everything.</strong> System keychains, environment variables, package caches and PyPI packages are not checked.</li>
+    <li><strong>There is no Windows version.</strong> The README lists what has been tested on macOS and Linux.</li>
+  </ul>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <h2>Practise before you need it</h2>
+    <p>The repository can plant a harmless fake worm in a new folder, so you can try every command safely.</p>
+    <p class="links"><a class="button" href="https://github.com/dibun75/unworm#trying-it-safely">Try the practice worm</a> <a href="https://github.com/dibun75/unworm">Read the code on GitHub</a></p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p>Unworm is open source under the Apache 2.0 licence. This site sets no cookies and loads nothing from other companies.</p>
+  <p><a href="https://github.com/dibun75/unworm/security/policy">Report a security problem</a></p>
+</footer>
+</body>
+</html>
