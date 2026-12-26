@@ -10,6 +10,7 @@ use unworm::audit::{self, Audit};
 use unworm::baseline::{self, Baseline, Changes};
 use unworm::check::{self, Ecosystem, Level};
 use unworm::clean;
+use unworm::decoy::Decoys;
 use unworm::verify::{self, State};
 
 const USAGE: &str = "\
@@ -19,6 +20,7 @@ Usage:
   unworm inventory [--verify] [--home DIR] [--projects DIR]...
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm baseline [--replace] [--home DIR] [--projects DIR]...
+  unworm decoy [--apply | --remove] [--home DIR]
   unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm undo QUARANTINE_DIR
   unworm audit [--github] [--npm] --since YYYY-MM-DD
@@ -33,6 +35,8 @@ check      Looks for signs of known credential-stealing worms. Shows file paths
 baseline   Saves a list of what starts by itself, while your machine is healthy.
            After that, check also shows what is new or changed. The list has
            paths and hashes, never file contents.
+decoy      Shows where fake keys would fit. With --apply it places them, and check
+           then tells you if something read one. --remove deletes them again.
 respond    Runs the check, then prints a step-by-step plan in a safe order.
            With --apply it also does the evidence, stop and move-aside steps,
            asking before each one.
@@ -40,8 +44,8 @@ undo       Puts back the files that respond --apply moved aside.
 audit      Lists what was done in your name on GitHub or npm since that day.
            Sends read-only requests through your own gh and npm logins.
 
-baseline only writes its own list, in ~/.unworm. Only respond --apply and undo
-change anything else. Only audit and
+baseline only writes its own list, in ~/.unworm. Only decoy --apply or --remove,
+respond --apply and undo change anything else. Only audit and
 inventory --verify use the network. Do not run those two on a machine that may be
 infected: a worm could have replaced gh or npm. Use a clean device.
 
@@ -71,6 +75,7 @@ struct Options {
     apply: bool,
     verify: bool,
     replace: bool,
+    remove: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
@@ -83,9 +88,10 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
     let mut apply = false;
     let mut verify = false;
     let mut replace = false;
+    let mut remove = false;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
-        if name == "--apply" && command == "respond" {
+        if name == "--apply" && matches!(command, "respond" | "decoy") {
             apply = true;
             continue;
         }
@@ -93,11 +99,16 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
             verify = true;
             continue;
         }
+        if name == "--remove" && command == "decoy" {
+            remove = true;
+            continue;
+        }
         if name == "--replace" && command == "baseline" {
             replace = true;
             continue;
         }
-        let known = matches!(name.as_str(), "--home" | "--projects")
+        let known = name == "--home"
+            || (command != "decoy" && name == "--projects")
             || (matches!(command, "check" | "respond") && name == "--advisories");
         if !known {
             return Err(format!("unknown option {name:?}"));
@@ -118,6 +129,9 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
             _ => advisories = Some(dir),
         }
     }
+    if apply && remove {
+        return Err("use --apply or --remove, not both".into());
+    }
     if verify && !own_home {
         return Err("--verify checks your own logins, so it does not go with --home".into());
     }
@@ -129,6 +143,7 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
         apply,
         verify,
         replace,
+        remove,
     })
 }
 
@@ -143,6 +158,7 @@ fn main() -> ExitCode {
         Some("inventory") => inventory,
         Some("check") => run_check,
         Some("baseline") => run_baseline,
+        Some("decoy") => run_decoy,
         Some("respond") => run_respond,
         Some("audit") => return run_audit(&args[1..]),
         Some("undo") if args.len() == 2 => return undo(PathBuf::from(&args[1])),
@@ -167,8 +183,12 @@ fn inventory(options: &Options) -> ExitCode {
         unworm::scan_projects(dir, &mut report);
     }
 
+    // A damaged list is reported by check.
+    let decoys = Decoys::load(&options.home).unwrap_or_default();
     for f in &report.findings {
-        let note = if f.exposed {
+        let note = if decoys.contains(&options.home, &f.path) {
+            "  [decoy, not a real key]"
+        } else if f.exposed {
             "  [other users may be able to read this]"
         } else {
             ""
@@ -275,6 +295,79 @@ fn scan(options: &Options) -> check::Report {
 /// Add what changed since the saved list to the report. The text says how the
 /// comparison went.
 fn compare(options: &Options, report: &mut check::Report) -> String {
+    let mut text = compare_baseline(options, report);
+    match Decoys::load(&options.home) {
+        Ok(decoys) if decoys.count() > 0 => {
+            let (findings, errors) = decoys.check(&options.home);
+            text.push_str(&format!(
+                "\nLooked at {} decoy key(s): {} touched.",
+                decoys.count(),
+                findings.len()
+            ));
+            report.findings.extend(findings);
+            for (path, e) in errors {
+                report
+                    .errors
+                    .push((path.display().to_string(), e.to_string()));
+            }
+        }
+        Ok(_) => {}
+        Err(e) => report.errors.push(("decoy keys".into(), e.to_string())),
+    }
+    text
+}
+
+fn run_decoy(options: &Options) -> ExitCode {
+    let home = &options.home;
+    let mut decoys = match Decoys::load(home) {
+        Ok(decoys) => decoys,
+        Err(e) => {
+            eprintln!("unworm: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !options.apply && !options.remove {
+        for path in Decoys::free(home) {
+            println!("a decoy fits here: {path:?}");
+        }
+        println!(
+            "\n{} decoy(s) in place. Nothing was changed.\n\
+             --apply puts a fake key in each place above, --remove deletes the decoys.",
+            decoys.count()
+        );
+        return ExitCode::SUCCESS;
+    }
+    let (done, results) = if options.apply {
+        ("watching", decoys.place(home))
+    } else {
+        ("removed", decoys.remove(home))
+    };
+    let results = match results {
+        Ok(results) => results,
+        Err(e) => {
+            eprintln!("unworm: stopped: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut failed = false;
+    for (path, result) in results {
+        match result {
+            Ok(()) => println!("{done:<9} {path:?}"),
+            Err(e) => {
+                failed = true;
+                eprintln!("skipped   {path:?}: {e}");
+            }
+        }
+    }
+    println!("{} decoy(s) in place.", decoys.count());
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn compare_baseline(options: &Options, report: &mut check::Report) -> String {
     match Baseline::load(&options.home) {
         Ok(Some(saved)) => {
             let Changes {
@@ -474,7 +567,10 @@ fn run_respond(options: &Options) -> ExitCode {
         unworm::scan_projects(dir, &mut inventory);
     }
     let ambient = Ambient::of(options);
-    let mut kinds: Vec<&str> = inventory.findings.iter().map(|f| f.kind).collect();
+    let decoys = Decoys::load(&options.home).unwrap_or_default();
+    let real = inventory.findings.iter();
+    let real = real.filter(|f| !decoys.contains(&options.home, &f.path));
+    let mut kinds: Vec<&str> = real.map(|f| f.kind).collect();
     kinds.extend(ambient.logins.iter().map(|(kind, _)| *kind));
     if !ambient.variables.is_empty() {
         kinds.push("environment variables (names: unworm inventory)");

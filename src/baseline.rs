@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::apply::private_dir;
 use crate::check::{Finding, Level};
 
+const LIST: &str = "baseline.json";
 const FORMAT: u64 = 1;
 /// Stands in for the hash of something that exists but could not be read.
 const UNREADABLE: &str = "unreadable";
@@ -79,8 +80,22 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// How long ago a time in seconds since 1970 was.
+pub(crate) fn ago(time: u64) -> String {
+    let count = |number: u64, unit: &str| match number {
+        1 => format!("1 {unit} ago"),
+        _ => format!("{number} {unit}s ago"),
+    };
+    match now().saturating_sub(time) {
+        seconds if seconds < 60 => "less than a minute ago".to_string(),
+        seconds if seconds < 3600 => count(seconds / 60, "minute"),
+        seconds if seconds < 86400 => count(seconds / 3600, "hour"),
+        seconds => count(seconds / 86400, "day"),
+    }
+}
+
 pub fn file(home: &Path) -> PathBuf {
-    home.join(".unworm/baseline.json")
+    home.join(".unworm").join(LIST)
 }
 
 impl Baseline {
@@ -108,11 +123,7 @@ impl Baseline {
     }
 
     pub fn age(&self) -> String {
-        match now().saturating_sub(self.saved) / 86400 {
-            0 => "less than a day ago".to_string(),
-            1 => "1 day ago".to_string(),
-            days => format!("{days} days ago"),
-        }
+        ago(self.saved)
     }
 
     pub fn compare(&self, areas: &[Area]) -> Changes {
@@ -149,17 +160,22 @@ pub fn save(home: &Path, areas: &[Area], old: Option<Baseline>) -> io::Result<us
         all.insert(area.name.clone(), area.items.clone());
     }
     let count = all.values().map(BTreeMap::len).sum();
-    let path = file(home);
-    let dir = path.parent().unwrap_or(home);
-    match fs::symlink_metadata(dir) {
+    let text = json!({ "format": FORMAT, "saved": now(), "areas": all }).to_string();
+    save_private(home, LIST, &text)?;
+    Ok(count)
+}
+
+/// Write a file in `~/.unworm` that only this user can read.
+pub(crate) fn save_private(home: &Path, name: &str, text: &str) -> io::Result<()> {
+    let dir = home.join(".unworm");
+    match fs::symlink_metadata(&dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(io::Error::other("~/.unworm is not a folder")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => private_dir(dir)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => private_dir(&dir)?,
         Err(e) => return Err(e),
     }
-    let text = json!({ "format": FORMAT, "saved": now(), "areas": all }).to_string();
-    // Written beside the old list first, so a failure never leaves half a list.
-    let new = dir.join(format!("baseline-{}.tmp", std::process::id()));
+    // Written beside the old file first, so a failure never leaves half a file.
+    let new = dir.join(format!("{name}-{}.tmp", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -167,9 +183,9 @@ pub fn save(home: &Path, areas: &[Area], old: Option<Baseline>) -> io::Result<us
     let written = options
         .open(&new)
         .and_then(|mut file| file.write_all(text.as_bytes()))
-        .and_then(|()| fs::rename(&new, &path));
+        .and_then(|()| fs::rename(&new, dir.join(name)));
     if written.is_err() {
         let _ = fs::remove_file(&new);
     }
-    written.map(|()| count)
+    written
 }

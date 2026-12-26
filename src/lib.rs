@@ -7,6 +7,7 @@ pub mod audit;
 mod audit_npm;
 pub mod baseline;
 pub mod check;
+pub mod decoy;
 mod lockfile;
 mod python;
 pub mod respond;

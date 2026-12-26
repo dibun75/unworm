@@ -142,6 +142,27 @@ never acts on these items. It cannot notice:
 - a program that was swapped while the file that starts it stayed the same
 - a worm that also changes your saved list, so keep a copy somewhere else
 
+## `unworm decoy`
+
+Some worms read your keys and leave nothing behind. Decoys are fake keys in places
+that worms search. Nothing should read them, so `unworm check` tells you if
+something did, and when.
+
+```
+unworm decoy             # show where fake keys would fit, change nothing
+unworm decoy --apply     # place them, and watch the ones that were read again
+unworm decoy --remove    # delete them
+```
+
+It never replaces a file, and only uses places where a fake key does not get in
+the way of real tools: `.aws/credentials`, `.env`, `.git-credentials`, `.pypirc`
+and `.ssh/id_rsa_old` in your home folder. Nothing runs in the background, so you
+only hear about a read when you run `unworm check`.
+
+Backups, antivirus and searches through your home folder read files too, so a read
+is not proof of a worm. Unworm cannot tell which program it was. It does not notice
+a copy made with `cp -c` on macOS.
+
 ## `unworm respond`
 
 Runs the check and prints a plan in a safe order: isolate, save evidence,
@@ -190,7 +211,7 @@ Network isolation, `--verify` for more providers, and `audit` for AWS.
 Unworm has no telemetry, accounts or server. Nothing it finds is sent to its
 authors or anyone else.
 
-- `inventory`, `check`, `baseline`, `respond` and `undo` make no network calls.
+- `inventory`, `check`, `baseline`, `decoy`, `respond` and `undo` make no network calls.
 - `inventory --verify` and `audit` run your own `gh` and `npm` commands, which
   contact github.com and npmjs.com with the logins you already have.
 - `respond --apply` saves copies of the worm's files, and of files it changed, in
