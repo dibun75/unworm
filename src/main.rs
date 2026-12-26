@@ -22,7 +22,7 @@ Usage:
   unworm audit [--github] [--npm] --since YYYY-MM-DD
 
 inventory  Lists where credentials are usually stored. Never opens those files.
-           Also names logins in the macOS keychain and environment variables that
+           Also names logins in the system keychain and environment variables that
            look like credentials, never their values.
            With --verify it asks GitHub and npm, through their own commands (gh
            and npm), if your saved logins still work.
@@ -191,7 +191,7 @@ fn inventory(options: &Options) -> ExitCode {
         }
         println!("Not asked: every other login in the list.");
     }
-    if report.errors.is_empty() && ambient.error.is_none() && !unknown {
+    if report.errors.is_empty() && !unknown {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -201,9 +201,10 @@ fn inventory(options: &Options) -> ExitCode {
 /// Credentials of this user that are not files.
 #[derive(Default)]
 struct Ambient {
-    keychain: Vec<(&'static str, &'static str)>,
+    logins: Vec<(&'static str, &'static str)>,
     variables: Vec<String>,
-    error: Option<String>,
+    /// Why the system keychain or keyring could not be checked.
+    not_checked: Option<String>,
 }
 
 impl Ambient {
@@ -212,21 +213,21 @@ impl Ambient {
         if !options.own_home {
             return Self::default();
         }
-        let (keychain, error) = match ambient::keychain() {
+        let (logins, not_checked) = match ambient::saved_logins() {
             Ok(found) => (found, None),
             Err(e) => (Vec::new(), Some(e)),
         };
         Ambient {
-            keychain,
+            logins,
             variables: ambient::variables(env::vars_os().map(|(name, _)| name)),
-            error,
+            not_checked,
         }
     }
 
     fn print(&self) {
-        if !self.keychain.is_empty() {
-            println!("\nSaved in the macOS keychain (names only, no password was read):");
-            for (kind, name) in &self.keychain {
+        if !self.logins.is_empty() {
+            println!("\nSaved in the system keychain (names only, no password was read):");
+            for (kind, name) in &self.logins {
                 println!("{kind:<16} {name}");
             }
         }
@@ -236,8 +237,8 @@ impl Ambient {
                 println!("  {}", clean(name));
             }
         }
-        if let Some(e) = &self.error {
-            eprintln!("could not check the keychain: {e}");
+        if let Some(why) = &self.not_checked {
+            println!("\nNot checked: the system keychain or keyring ({why}).");
         }
     }
 }
@@ -365,7 +366,7 @@ fn run_respond(options: &Options) -> ExitCode {
     }
     let ambient = Ambient::of(options);
     let mut kinds: Vec<&str> = inventory.findings.iter().map(|f| f.kind).collect();
-    kinds.extend(ambient.keychain.iter().map(|(kind, _)| *kind));
+    kinds.extend(ambient.logins.iter().map(|(kind, _)| *kind));
     if !ambient.variables.is_empty() {
         kinds.push("environment variables (names: unworm inventory)");
     }
@@ -376,8 +377,8 @@ fn run_respond(options: &Options) -> ExitCode {
     for (path, kind) in &inventory.errors {
         eprintln!("could not check {path:?}: {kind}");
     }
-    if let Some(e) = &ambient.error {
-        eprintln!("could not check the keychain: {e}");
+    if let Some(why) = &ambient.not_checked {
+        println!("\nNot checked: the system keychain or keyring ({why}).");
     }
     let infected = report.findings.iter().any(|f| f.level == Level::Known);
     if options.apply && infected {
@@ -387,7 +388,7 @@ fn run_respond(options: &Options) -> ExitCode {
     }
     if infected {
         ExitCode::from(3)
-    } else if !report.errors.is_empty() || !inventory.errors.is_empty() || ambient.error.is_some() {
+    } else if !report.errors.is_empty() || !inventory.errors.is_empty() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS

@@ -391,13 +391,29 @@ impl Report {
         }
     }
 
-    /// Packages that npm, npx, pip and uv have downloaded. This shows that a
+    /// Packages that package managers have downloaded. This shows that a
     /// package was fetched, not that it was installed or ran.
     fn scan_caches(&mut self, home: &Path) {
         self.scan_npm_cache(&home.join(".npm/_cacache/index-v5"));
         for run in self.list(&home.join(".npm/_npx")) {
             self.walk(&run.join("node_modules"), 0);
         }
+        for cache in ["Library/Caches/Yarn/v6", ".cache/yarn/v6"] {
+            for entry in self.list(&home.join(cache)) {
+                self.scan_unpacked(&entry.join("node_modules"));
+            }
+        }
+        self.scan_yarn_archives(&home.join(".yarn/berry/cache"));
+        for store in [
+            "Library/pnpm/store",
+            ".local/share/pnpm/store",
+            ".pnpm-store",
+        ] {
+            for version in self.list(&home.join(store)) {
+                self.scan_pnpm_store(&version);
+            }
+        }
+        self.scan_unpacked(&home.join(".bun/install/cache"));
         for cache in ["Library/Caches/pip", ".cache/pip"] {
             for folder in ["http-v2", "http"] {
                 self.scan_pip_cache(&home.join(cache).join(folder));
@@ -436,6 +452,72 @@ impl Report {
         for path in self.cache_files(index) {
             for (name, version) in lockfile::npm_cache(&self.read(&path).unwrap_or_default()) {
                 self.check_package(&path, Ecosystem::Npm, &name, &version, State::Cached);
+            }
+        }
+    }
+
+    /// Unpacked packages directly in `dir`, or one level down in a scope.
+    fn scan_unpacked(&mut self, dir: &Path) {
+        for path in self.list(dir) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            // Bun links each version from a folder named after the package.
+            if path.is_symlink() || !path.is_dir() {
+                continue;
+            }
+            if name.starts_with('@') && !name[1..].contains('@') {
+                self.scan_unpacked(&path);
+            } else {
+                self.check_cached_manifest(&path.join("package.json"));
+            }
+        }
+    }
+
+    /// A JSON file with the name and version of one cached npm package.
+    fn check_cached_manifest(&mut self, path: &Path) {
+        let Some(text) = self.read(path) else { return };
+        let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
+            return self.error(path.display(), "not valid JSON");
+        };
+        if let (Some(name), Some(version)) =
+            (manifest["name"].as_str(), manifest["version"].as_str())
+        {
+            self.check_package(path, Ecosystem::Npm, name, version, State::Cached);
+        }
+    }
+
+    /// Yarn 2 and later keep one zip file per package.
+    fn scan_yarn_archives(&mut self, dir: &Path) {
+        for path in self.list(dir) {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            if !file.ends_with(".zip") {
+                continue;
+            }
+            match read_end(&path) {
+                Ok(bytes) => {
+                    if let Some((name, version)) = lockfile::yarn_archive(&file, &bytes) {
+                        self.check_package(&path, Ecosystem::Npm, &name, &version, State::Cached);
+                    }
+                }
+                Err(e) => self.error(path.display(), e),
+            }
+        }
+    }
+
+    /// pnpm keeps one JSON file per package beside the package contents.
+    fn scan_pnpm_store(&mut self, dir: &Path) {
+        if dir.join("index.db").exists() {
+            return self.error(dir.display(), "this pnpm store format is not supported");
+        }
+        // Version 10 has a folder for these files, older ones mix them in.
+        let index = dir.join("index");
+        let folder = if index.is_dir() {
+            index
+        } else {
+            dir.join("files")
+        };
+        for path in self.cache_files(&folder) {
+            if path.extension().is_some_and(|e| e == "json") {
+                self.check_cached_manifest(&path);
             }
         }
     }

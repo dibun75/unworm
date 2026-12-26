@@ -1,7 +1,10 @@
-//! Credentials that are not files: environment variables and the macOS keychain.
+//! Credentials that are not files: environment variables and the system keychain or
+//! keyring.
 //! Only names are looked at, never values.
 
 use std::ffi::OsString;
+use std::io;
+use std::process::Stdio;
 
 /// Words that mark a variable as a credential, such as in `NPM_TOKEN`.
 const WORDS: &[&str] = &[
@@ -34,7 +37,6 @@ pub fn variables(names: impl Iterator<Item = OsString>) -> Vec<String> {
 
 /// Developer logins that tools save in the macOS keychain: the kind, the
 /// `security` command that looks for it, and the name it is saved under.
-#[cfg(target_os = "macos")]
 const KEYCHAIN: &[(&str, &str, &str)] = &[
     ("GitHub CLI", GENERIC, "gh:github.com"),
     ("Git", INTERNET, "github.com"),
@@ -56,17 +58,42 @@ const KEYCHAIN: &[(&str, &str, &str)] = &[
     ("Claude Code", GENERIC, "Claude Code"),
     ("Codex", GENERIC, "Codex Auth"),
 ];
-#[cfg(target_os = "macos")]
 const GENERIC: &str = "find-generic-password";
-#[cfg(target_os = "macos")]
 const INTERNET: &str = "find-internet-password";
 
-/// Saved logins as (kind, name). Without `-g` or `-w`, `security` returns no
-/// password and shows no prompt. Its output is thrown away in any case.
-#[cfg(target_os = "macos")]
-pub fn keychain() -> Result<Vec<(&'static str, &'static str)>, String> {
-    use std::process::Stdio;
+/// The same for a Linux keyring: the kind, and the attribute and value the
+/// login is saved under.
+const KEYRING: &[(&str, &str, &str)] = &[
+    ("GitHub CLI", "service", "gh:github.com"),
+    ("Git", "server", "github.com"),
+    ("Git", "server", "gitlab.com"),
+    ("Git", "server", "bitbucket.org"),
+    ("PyPI", "service", "https://upload.pypi.org/legacy/"),
+    ("crates.io", "url", "sparse+https://index.crates.io/"),
+    (
+        "crates.io",
+        "url",
+        "https://github.com/rust-lang/crates.io-index",
+    ),
+    ("Docker", "server", "https://index.docker.io/v1/"),
+    ("Codex", "service", "Codex Auth"),
+];
 
+/// Logins saved in the system's own store, as (kind, name). An error says why
+/// the store could not be checked.
+pub fn saved_logins() -> Result<Vec<(&'static str, &'static str)>, String> {
+    if cfg!(target_os = "macos") {
+        keychain()
+    } else if cfg!(target_os = "linux") {
+        keyring()
+    } else {
+        Err("not supported on this system".to_string())
+    }
+}
+
+/// Without `-g` or `-w`, `security` returns no password and shows no prompt.
+/// Its output is thrown away in any case.
+fn keychain() -> Result<Vec<(&'static str, &'static str)>, String> {
     const NOT_FOUND: i32 = 44;
     let mut found = Vec::new();
     for &(kind, command, name) in KEYCHAIN {
@@ -86,9 +113,39 @@ pub fn keychain() -> Result<Vec<(&'static str, &'static str)>, String> {
     Ok(found)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn keychain() -> Result<Vec<(&'static str, &'static str)>, String> {
-    Ok(Vec::new())
+/// `SearchItems` returns only the internal paths of matching items. The secrets
+/// would need a separate call, which is never made.
+fn keyring() -> Result<Vec<(&'static str, &'static str)>, String> {
+    let mut found = Vec::new();
+    for &(kind, attribute, name) in KEYRING {
+        let out = crate::system("gdbus")
+            .args(["call", "--session", "--timeout", "5"])
+            .args(["--dest", "org.freedesktop.secrets"])
+            .args(["--object-path", "/org/freedesktop/secrets"])
+            .args(["--method", "org.freedesktop.Secret.Service.SearchItems"])
+            .arg(format!("{{'{attribute}': '{name}'}}"))
+            .stdin(Stdio::null())
+            .output();
+        let out = match out {
+            Ok(out) => out,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err("the gdbus command is not installed".to_string())
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if !out.status.success() {
+            return Err("no keyring answered in this session".to_string());
+        }
+        if has_item(&String::from_utf8_lossy(&out.stdout)) {
+            found.push((kind, name));
+        }
+    }
+    Ok(found)
+}
+
+/// The answer is two lists, unlocked and locked: `([objectpath '/org/…'], @ao [])`.
+fn has_item(answer: &str) -> bool {
+    answer.contains("'/")
 }
 
 #[cfg(test)]
@@ -110,5 +167,13 @@ mod tests {
             variables(names.iter().map(OsString::from)),
             ["AWS_ACCESS_KEY_ID", "NPM_TOKEN", "openai_api_key"]
         );
+    }
+
+    #[test]
+    fn reads_keyring_answers() {
+        assert!(!has_item("(@ao [], @ao [])\n"));
+        let item = "/org/freedesktop/secrets/collection/login/3";
+        assert!(has_item(&format!("([objectpath '{item}'], @ao [])\n")));
+        assert!(has_item(&format!("(@ao [], [objectpath '{item}'])\n")));
     }
 }

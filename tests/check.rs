@@ -250,3 +250,37 @@ fn cached_packages_are_for_review_and_never_moved() {
     assert!(plan.contains("No known worm signs"), "{plan}");
     assert!(!plan.contains("mv "), "{plan}");
 }
+
+#[test]
+fn yarn_pnpm_and_bun_caches() {
+    let f = Fixture::new("js-caches");
+    let manifest = r#"{"name":"@fake/worm","version":"1.0.1"}"#;
+    let yarn = "home/.cache/yarn/v6/npm-@fake-worm-1.0.1-ab-integrity";
+    let pnpm = "home/.local/share/pnpm/store";
+    f.file("osv/MAL-0000-1.json", NPM_RECORD)
+        .file(
+            &format!("{yarn}/node_modules/@fake/worm/package.json"),
+            manifest,
+        )
+        .file(
+            "home/.yarn/berry/cache/@fake-worm-npm-1.0.1-0123456789-10c0.zip",
+            "PK\u{1}\u{2}\0node_modules/@fake/worm/package.jsonPK",
+        )
+        .file(&format!("{pnpm}/v3/files/00/ab-index.json"), manifest)
+        .file(&format!("{pnpm}/v3/files/00/cd"), "content")
+        .file(&format!("{pnpm}/v10/index/00/ab.json"), manifest)
+        .file(
+            "home/.bun/install/cache/@fake/worm@1.0.1@@@1/package.json",
+            manifest,
+        );
+    let (code, text) = f.run(true);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("0 known worm sign(s), 5 item"), "{text}");
+
+    // A store this version cannot read is reported, not passed over.
+    let f = Fixture::new("new-pnpm-store");
+    f.file("home/.local/share/pnpm/store/v11/index.db", "");
+    let (code, text) = f.run(true);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("store format is not supported"), "{text}");
+}

@@ -110,6 +110,24 @@ fn tarball(address: &str) -> Option<Package> {
     Some((name.clone(), version.to_string()))
 }
 
+/// `@scope-name-npm-1.2.3-0123456789-abc.zip`. The file name cannot tell where
+/// the scope ends, so the name comes from the paths listed in the archive.
+pub fn yarn_archive(file: &str, bytes: &[u8]) -> Option<Package> {
+    const START: &[u8] = b"node_modules/";
+    let (_, rest) = file.rsplit_once("-npm-")?;
+    let version = rest.rsplitn(3, '-').nth(2)?;
+    let at = bytes.windows(START.len()).position(|part| part == START)? + START.len();
+    let path = bytes[at..].split(|b| !b.is_ascii_graphic()).next()?;
+    let mut parts = std::str::from_utf8(path).ok()?.split('/');
+    let first = parts.next()?;
+    let name = if first.starts_with('@') {
+        format!("{first}/{}", parts.next()?)
+    } else {
+        first.to_string()
+    };
+    Some((name, version.to_string()))
+}
+
 fn yarn(text: &str) -> Vec<Package> {
     let mut out = Vec::new();
     let mut name: Option<String> = None;
@@ -225,6 +243,16 @@ mod tests {
             .map(|(n, v)| (n.as_str(), v.as_str()))
             .collect();
         assert_eq!(found, [("@s/b", "2.0.0"), ("a", "1.0.0-beta.1")]);
+    }
+
+    #[test]
+    fn yarn_archives() {
+        let found = yarn_archive(
+            "@s-b-npm-2.0.0-rc.1-0123456789-10c0.zip",
+            b"PK\x01\x02\x00node_modules/@s/b/package.jsonPK",
+        );
+        assert_eq!(found, Some(("@s/b".to_string(), "2.0.0-rc.1".to_string())));
+        assert_eq!(yarn_archive("a-patch-0123456789-10c0.zip", b""), None);
     }
 
     #[test]
