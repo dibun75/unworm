@@ -65,6 +65,53 @@ fn action(finding: &Finding) -> Action {
     }
 }
 
+/// What removing the worm takes, in the order it has to happen.
+#[derive(Default)]
+pub(crate) struct Steps {
+    /// Entries to delete by hand, because the file also holds the user's own lines.
+    pub autostart: Vec<String>,
+    /// Service files to stop.
+    pub unload: Vec<String>,
+    pub kill: Vec<String>,
+    pub quarantine: Vec<String>,
+    pub by_hand: Vec<String>,
+}
+
+/// Only known worm signs lead to a step, never items to review.
+pub(crate) fn steps(findings: &[Finding]) -> Steps {
+    let mut steps = Steps::default();
+    for finding in findings.iter().filter(|f| f.level == Level::Known) {
+        match action(finding) {
+            Action::Kill(pid) => steps.kill.push(pid),
+            Action::Unload(path) => {
+                steps.unload.push(path.clone());
+                steps.quarantine.push(path);
+            }
+            Action::Quarantine(path) => steps.quarantine.push(path),
+            Action::Edit(place) => steps.autostart.push(match place.strip_prefix("crontab:") {
+                Some(line) => format!("Run `crontab -e` and delete line {line}"),
+                None => format!("Remove the entry in {place:?}"),
+            }),
+            Action::Package(place) => steps.by_hand.push(format!(
+                "Remove the bad package, then delete node_modules: {place:?}"
+            )),
+        }
+    }
+    steps
+}
+
+/// The systemd unit name, or `None` for a macOS LaunchAgent.
+pub(crate) fn systemd_unit(path: &str) -> Option<&str> {
+    (!path.contains("/LaunchAgents/")).then(|| path.rsplit('/').next().unwrap_or_default())
+}
+
+pub(crate) fn unload_text(path: &str) -> String {
+    match systemd_unit(path) {
+        Some(unit) => format!("systemctl --user disable --now {}", quote(unit)),
+        None => format!("launchctl bootout \"gui/$(id -u)\" {}", quote(path)),
+    }
+}
+
 /// `credentials` are the kinds found by the inventory.
 pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
     let known: Vec<&Finding> = findings
@@ -96,41 +143,24 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
         out.push_str("   - nothing found to copy\n");
     }
 
-    let (mut unload, mut kill, mut quarantine) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut autostart, mut by_hand) = (Vec::new(), Vec::new());
-    for finding in &known {
-        match action(finding) {
-            Action::Kill(pid) => kill.push(format!("kill {pid}")),
-            Action::Unload(path) => {
-                if path.contains("/LaunchAgents/") {
-                    unload.push(format!(
-                        "launchctl bootout \"gui/$(id -u)\" {}",
-                        quote(&path)
-                    ));
-                } else {
-                    let unit = path.rsplit('/').next().unwrap_or_default();
-                    unload.push(format!("systemctl --user disable --now {}", quote(unit)));
-                }
-                quarantine.push(path);
-            }
-            Action::Quarantine(path) => quarantine.push(path),
-            Action::Edit(place) => autostart.push(match place.strip_prefix("crontab:") {
-                Some(line) => format!("Run `crontab -e` and delete line {line}"),
-                None => format!("Remove the entry in {place:?}"),
-            }),
-            Action::Package(place) => by_hand.push(format!(
-                "Remove the bad package, then delete node_modules: {place:?}"
-            )),
-        }
-    }
+    let Steps {
+        autostart,
+        unload,
+        kill,
+        quarantine,
+        by_hand,
+    } = steps(findings);
     out.push_str(
         "\n3. REMOVE THE WORM\n   Turn off what starts it first, so that nothing restarts.\n",
     );
     for item in &autostart {
         out.push_str(&format!("   - {item}\n"));
     }
-    for command in unload.iter().chain(&kill) {
-        out.push_str(&format!("     {command}\n"));
+    for path in &unload {
+        out.push_str(&format!("     {}\n", unload_text(path)));
+    }
+    for pid in &kill {
+        out.push_str(&format!("     kill {pid}\n"));
     }
     if !quarantine.is_empty() {
         out.push_str(

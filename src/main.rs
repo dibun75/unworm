@@ -1,8 +1,10 @@
 use std::env;
 use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use unworm::apply;
 use unworm::check::{self, Level};
 
 const USAGE: &str = "\
@@ -11,19 +13,23 @@ unworm: local-only incident kit for developer machines
 Usage:
   unworm inventory [--home DIR] [--projects DIR]...
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
-  unworm respond [--home DIR] [--projects DIR]... [--advisories DIR]
+  unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
+  unworm undo QUARANTINE_DIR
 
 inventory  Lists where credentials are usually stored. Never opens those files.
 check      Looks for signs of known credential-stealing worms. Shows file paths
            and reasons, never file contents.
 respond    Runs the check, then prints a step-by-step plan in a safe order.
-           It only prints the plan: you run the steps yourself.
+           With --apply it also does the evidence, stop and move-aside steps,
+           asking before each one.
+undo       Puts back the files that respond --apply moved aside.
 
-All are read-only and make no network calls.
+Only respond --apply and undo change anything. No command makes network calls.
 
 Options:
   --home DIR        Check this home folder instead of yours
   --projects DIR    Also check projects below DIR (repeatable)
+  --apply           respond: carry out steps, asking before each one
   --advisories DIR  Folder of OSV malicious-package files (MAL-*.json)
   -h, --help        Show this help
   -V, --version     Show the version
@@ -42,19 +48,25 @@ struct Options {
     own_home: bool,
     projects: Vec<PathBuf>,
     advisories: Option<PathBuf>,
+    apply: bool,
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>, is_check: bool) -> Result<Options, String> {
+fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
     let mut home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|h| !h.is_empty())
         .map(PathBuf::from);
     let mut own_home = true;
     let mut projects = Vec::new();
     let mut advisories = None;
+    let mut apply = false;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
+        if name == "--apply" && command == "respond" {
+            apply = true;
+            continue;
+        }
         let known = matches!(name.as_str(), "--home" | "--projects")
-            || (is_check && name == "--advisories");
+            || (command != "inventory" && name == "--advisories");
         if !known {
             return Err(format!("unknown option {name:?}"));
         }
@@ -79,6 +91,7 @@ fn parse(mut args: impl Iterator<Item = OsString>, is_check: bool) -> Result<Opt
         own_home,
         projects,
         advisories,
+        apply,
     })
 }
 
@@ -93,14 +106,16 @@ fn main() -> ExitCode {
         Some("inventory") => inventory,
         Some("check") => run_check,
         Some("respond") => run_respond,
+        Some("undo") if args.len() == 2 => return undo(PathBuf::from(&args[1])),
+        Some("undo") => return fail("undo needs one quarantine folder"),
         Some("-V" | "--version") => {
             println!("unworm {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         other => return fail(&format!("unknown command {:?}", other.unwrap_or(""))),
     };
-    let is_check = command.as_deref() != Some("inventory");
-    match parse(args.into_iter().skip(1), is_check) {
+    let name = command.unwrap_or_default();
+    match parse(args.into_iter().skip(1), &name) {
         Ok(options) => run(&options),
         Err(message) => fail(&message),
     }
@@ -151,6 +166,24 @@ fn scan(options: &Options) -> check::Report {
     report
 }
 
+fn undo(dir: PathBuf) -> ExitCode {
+    let mut session = apply::Session::new(io::stdin().lock(), io::stdout());
+    let result = session.undo(&dir);
+    finish(result, session.problems)
+}
+
+fn finish(result: io::Result<()>, problems: usize) -> ExitCode {
+    if let Err(e) = result {
+        eprintln!("unworm: stopped: {e}");
+        return ExitCode::FAILURE;
+    }
+    if problems > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn run_respond(options: &Options) -> ExitCode {
     let report = scan(options);
     let mut inventory = unworm::Report::default();
@@ -166,7 +199,13 @@ fn run_respond(options: &Options) -> ExitCode {
     for (path, kind) in &inventory.errors {
         eprintln!("could not check {path:?}: {kind}");
     }
-    if report.findings.iter().any(|f| f.level == Level::Known) {
+    let infected = report.findings.iter().any(|f| f.level == Level::Known);
+    if options.apply && infected {
+        let mut session = apply::Session::new(io::stdin().lock(), io::stdout());
+        let result = session.apply(&report.findings, &options.home, options.own_home);
+        return finish(result, session.problems);
+    }
+    if infected {
         ExitCode::from(3)
     } else if !report.errors.is_empty() || !inventory.errors.is_empty() {
         ExitCode::FAILURE

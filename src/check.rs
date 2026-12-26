@@ -144,6 +144,14 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// Whether this process id still belongs to a known worm. Ids get reused.
+pub(crate) fn is_worm_process(pid: &str) -> io::Result<bool> {
+    let mut report = Report::default();
+    report.scan_processes(&processes()?);
+    let place = format!("process {pid}");
+    Ok(report.findings.iter().any(|f| f.place == place))
+}
+
 /// One `pid command` line per running process.
 #[cfg(target_os = "linux")]
 fn processes() -> io::Result<String> {

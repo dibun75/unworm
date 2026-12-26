@@ -50,13 +50,23 @@ not checked.
 ## `unworm respond`
 
 Runs the check and prints a plan in a safe order: isolate, save evidence,
-remove, confirm, rotate, audit. It changes nothing; you run the steps yourself.
-The order matters because some worms destroy files when a stolen token is
+remove, confirm, rotate, audit. By itself it changes nothing. The order matters because some worms destroy files when a stolen token is
 revoked.
+
+`unworm respond --apply` also carries out part of the plan, asking before each
+step:
+
+1. Copies the worm's files to `~/unworm-evidence-…`, with SHA-256 hashes.
+2. Stops its services and processes.
+3. Moves its files to `~/unworm-quarantine-…`. Nothing is deleted.
+
+You disconnect the network, edit shared files such as `.zshrc` and rotate
+credentials yourself. `unworm undo FOLDER` puts quarantined files back. It does
+not restart services or processes.
 
 ## Planned
 
-Carrying out the response steps with confirmation, checking tokens with their
+Network isolation, checking tokens with their
 providers, and `audit`.
 
 ## Licence
