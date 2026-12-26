@@ -75,7 +75,7 @@ brew install dibun75/unworm/unworm</code></pre>
 <section class="check wrap">
   <div>
     <h2>Look for its traces</h2>
-    <p><code>unworm check</code> looks for published signs of Shai-Hulud, Mini Shai-Hulud and ChainDrop. It also checks what starts by itself: shell files, background services, git hooks, and Claude Code and VS Code settings.</p>
+    <p><code>unworm check</code> looks for published signs of <a href="#worms">four worm families</a>. It also checks what starts by itself: shell files, background services, git hooks, and settings for Claude Code, Gemini CLI, Cursor and VS Code.</p>
     <p>Give it a downloaded list of <a href="https://osv.dev">known malicious packages</a> and it compares your lockfiles with that too. It changes nothing and makes no network calls.</p>
   </div>
   <figure>
@@ -118,6 +118,17 @@ KNOWN SIGN  "code/shop/package-lock.json"
     <p>Quarantined files are moved, never erased. If Unworm takes something it shouldn’t have, <code>unworm undo</code> puts the files back where they were.</p>
     <p>There is no account, no server and no tracking. Nothing it finds is sent to us or anyone else. Only <code>audit</code> and <code>inventory --verify</code> go online, through your own <code>gh</code> and <code>npm</code> logins, and Unworm never reads the tokens.</p>
   </div>
+</section>
+
+<section class="limits wrap" id="worms">
+  <h2>Worms Unworm knows</h2>
+  <ul>
+    <li><strong>Shai-Hulud, since September 2025.</strong> Steals keys, then uses them to publish infected versions of its victims’ own npm packages.</li>
+    <li><strong>Mini Shai-Hulud, since April 2026.</strong> Can install a background service that wipes your home folder if you revoke a stolen GitHub token.</li>
+    <li><strong>Miasma, since June 2026.</strong> Built from Mini Shai-Hulud. Also hides in the settings of coding tools, so opening an infected project can start it.</li>
+    <li><strong>ChainDrop, since August 2026.</strong> Runs when you install an infected npm package, and leaves a task that starts when you open the project in VS Code.</li>
+  </ul>
+  <p>Last updated 26 December 2026, from Unit 42’s reports on <a href="https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/">npm attacks</a> and <a href="https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/">ChainDrop</a>. A new worm can spread before anyone has described it. For new cases, follow <a href="https://osv.dev">OSV</a> and <a href="https://github.com/advisories?query=type%3Amalware">GitHub’s malware advisories</a>.</p>
 </section>
 
 <section class="limits wrap" id="limits">
