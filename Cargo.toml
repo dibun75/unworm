@@ -1,6 +1,6 @@
 [package]
 name = "unworm"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.79"
 description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. Finds credentials and worm traces, and guides a safe response."
