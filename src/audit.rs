@@ -53,14 +53,11 @@ fn worm_name(text: &str) -> bool {
     text.contains("shai-hulud") || text.contains("sha1-hulud") || text.contains("sha1hulud")
 }
 
-fn get(path: &str, paginate: bool) -> Result<Vec<Value>, String> {
+/// `gh api` for a read-only request to github.com, without any side requests.
+pub(crate) fn gh() -> Command {
     let mut command = Command::new("gh");
-    command.args(["api", "--hostname", "github.com", "--method", "GET"]);
-    if paginate {
-        command.arg("--paginate");
-    }
     command
-        .arg(path)
+        .args(["api", "--hostname", "github.com", "--method", "GET"])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
@@ -68,6 +65,15 @@ fn get(path: &str, paginate: bool) -> Result<Vec<Value>, String> {
         .env("DO_NOT_TRACK", "1")
         // Would print request headers.
         .env_remove("GH_DEBUG");
+    command
+}
+
+fn get(path: &str, paginate: bool) -> Result<Vec<Value>, String> {
+    let mut command = gh();
+    if paginate {
+        command.arg("--paginate");
+    }
+    command.arg(path);
     let out = command.output().map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => "the GitHub CLI (gh) is not installed".to_string(),
         _ => e.to_string(),

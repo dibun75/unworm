@@ -7,18 +7,21 @@ use std::process::ExitCode;
 use unworm::apply;
 use unworm::audit::{self, Audit};
 use unworm::check::{self, Level};
+use unworm::verify::{self, State};
 
 const USAGE: &str = "\
 unworm: local-only incident kit for developer machines
 
 Usage:
-  unworm inventory [--home DIR] [--projects DIR]...
+  unworm inventory [--verify] [--home DIR] [--projects DIR]...
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm undo QUARANTINE_DIR
   unworm audit --github --since YYYY-MM-DD
 
 inventory  Lists where credentials are usually stored. Never opens those files.
+           With --verify it asks GitHub and npm, through their own commands (gh
+           and npm), if your saved logins still work.
 check      Looks for signs of known credential-stealing worms. Shows file paths
            and reasons, never file contents.
 respond    Runs the check, then prints a step-by-step plan in a safe order.
@@ -28,8 +31,8 @@ undo       Puts back the files that respond --apply moved aside.
 audit      Lists what was done in your name on GitHub since that day. Sends
            read-only requests to github.com through your GitHub CLI (gh) login.
 
-Only respond --apply and undo change anything. Only audit uses the
-network.
+Only respond --apply and undo change anything. Only audit and
+inventory --verify use the network.
 
 Options:
   --home DIR        Check this home folder instead of yours
@@ -54,6 +57,7 @@ struct Options {
     projects: Vec<PathBuf>,
     advisories: Option<PathBuf>,
     apply: bool,
+    verify: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
@@ -64,10 +68,15 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
     let mut projects = Vec::new();
     let mut advisories = None;
     let mut apply = false;
+    let mut verify = false;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
         if name == "--apply" && command == "respond" {
             apply = true;
+            continue;
+        }
+        if name == "--verify" && command == "inventory" {
+            verify = true;
             continue;
         }
         let known = matches!(name.as_str(), "--home" | "--projects")
@@ -91,12 +100,16 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
             _ => advisories = Some(dir),
         }
     }
+    if verify && !own_home {
+        return Err("--verify checks your own logins, so it does not go with --home".into());
+    }
     Ok(Options {
         home: home.ok_or("cannot find your home folder, pass --home DIR")?,
         own_home,
         projects,
         advisories,
         apply,
+        verify,
     })
 }
 
@@ -164,7 +177,27 @@ fn inventory(options: &Options) -> ExitCode {
     for (path, kind) in &report.errors {
         eprintln!("could not check {path:?}: {kind}");
     }
-    if report.errors.is_empty() {
+    let mut unknown = false;
+    if options.verify {
+        println!("\nAsked the providers:");
+        for (name, state) in [
+            ("GitHub CLI", verify::github()),
+            ("npm", verify::npmjs(&options.home)),
+        ] {
+            let (label, text) = match state {
+                State::Works(text) => ("WORKS", text),
+                State::Refused(text) => ("no login", text),
+                State::Unknown(text) => {
+                    unknown = true;
+                    ("unknown", text)
+                }
+            };
+            let text: String = text.chars().filter(|c| !c.is_control()).collect();
+            println!("{name:<16} {label:<9} {text}");
+        }
+        println!("Not asked: every other login in the list.");
+    }
+    if report.errors.is_empty() && !unknown {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

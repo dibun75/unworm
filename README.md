@@ -12,9 +12,10 @@ stored, so you know what a worm could have taken.
 ```
 unworm inventory                       # known locations in your home folder
 unworm inventory --projects ~/code     # also look for .env and .npmrc files in projects
+unworm inventory --verify              # also ask GitHub and npm if your logins still work
 ```
 
-It is read-only and makes no network calls. It checks file names and
+It is read-only and, without `--verify`, makes no network calls. It checks file names and
 permissions only: it never opens a credential file, so it cannot show a
 secret. A listed file may turn out to hold no credential.
 
@@ -24,6 +25,11 @@ variables, are not detected.
 
 `--projects` goes 8 folders deep, does not follow symbolic links, and skips
 `.git`, `node_modules`, `target`, `.venv` and `venv`.
+
+`--verify` runs your own `gh` and `npm` commands to ask github.com and npmjs.com
+whether the logins they have saved still work, and what GitHub allows. Unworm
+never reads the tokens. If you think a machine is infected, do not use
+`--verify` on it: keep it disconnected.
 
 ## `unworm check`
 
@@ -74,7 +80,7 @@ Lists what was done in your name on GitHub since that day: new repositories,
 keys, collaborators, releases, webhooks and runners, pushes, and changes to
 workflows. You decide what you recognise.
 
-This is the only command that uses the network. It sends read-only requests to
+It sends read-only requests to
 github.com through the [GitHub CLI](https://cli.github.com), using the login you
 already have there. Unworm never reads the token. GitHub keeps only recent
 activity, and the command says so when the list may be incomplete.
@@ -83,8 +89,7 @@ During an incident, run it from a clean device.
 
 ## Planned
 
-Network isolation, checking tokens with their
-providers, and `audit` for npm and AWS.
+Network isolation, `--verify` for more providers, and `audit` for npm and AWS.
 
 ## Licence
 

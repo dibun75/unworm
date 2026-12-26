@@ -6,6 +6,7 @@ pub mod audit;
 pub mod check;
 mod lockfile;
 pub mod respond;
+pub mod verify;
 
 use std::fs::{self, Metadata};
 use std::io;
