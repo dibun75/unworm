@@ -136,7 +136,7 @@ KNOWN SIGN  "code/shop/package-lock.json"
   <ul>
     <li><strong>A clean result is not proof.</strong> Worms change their file names, and Unworm finds the signs it knows.</li>
     <li><strong>It is an early version.</strong> It has been tested only against harmless imitations, never a live worm.</li>
-    <li><strong>It doesn’t see everything.</strong> System keychains, environment variables, package caches and PyPI packages are not checked.</li>
+    <li><strong>It doesn’t see everything.</strong> It looks in the usual places, so keys saved elsewhere can be missed. It checks npm and Python packages, but not other languages.</li>
     <li><strong>There is no Windows version.</strong> The README lists what has been tested on macOS and Linux.</li>
   </ul>
 </section>
