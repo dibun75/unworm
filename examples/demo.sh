@@ -18,4 +18,4 @@ step inventory
 step check
 "$bin/unworm" check "${where[@]}" --advisories advisories || true
 step respond
-"$bin/unworm" respond "${where[@]}" --advisories advisories | head -24 || true
+"$bin/unworm" respond "${where[@]}" --advisories advisories | head -30 || true

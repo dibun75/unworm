@@ -7,6 +7,8 @@ traces of known worms, and guides you through a response in a safe order.
 **Do not revoke your tokens first.** Some of these worms destroy files when a
 stolen token stops working. Disconnect the machine, then run `unworm respond`.
 
+![Demo of unworm inventory, check and respond on harmless fake worm files](https://raw.githubusercontent.com/dibun75/unworm/main/docs/demo.gif)
+
 ## Install
 
 ```
