@@ -26,6 +26,9 @@ brew tap dibun75/unworm https://github.com/dibun75/unworm
 brew install dibun75/unworm/unworm
 ```
 
+Or download the program for macOS or Linux, with checksums, from the
+[latest release](https://github.com/dibun75/unworm/releases/latest).
+
 Install it before you need it. If you think a machine is infected, keep it
 disconnected and copy the `unworm` program over from a clean one.
 
