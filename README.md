@@ -74,11 +74,15 @@ not restart services or processes.
 
 ```
 unworm audit --github --since 2026-12-01
+unworm audit --npm --since 2026-12-01
 ```
 
 Lists what was done in your name on GitHub since that day: new repositories,
 keys, collaborators, releases, webhooks and runners, pushes, and changes to
 workflows. You decide what you recognise.
+
+`--npm` lists versions published of every package you can publish, whether they
+run code when installed, and new access tokens. It runs your own `npm` command.
 
 It sends read-only requests to
 github.com through the [GitHub CLI](https://cli.github.com), using the login you
@@ -89,7 +93,7 @@ During an incident, run it from a clean device.
 
 ## Planned
 
-Network isolation, `--verify` for more providers, and `audit` for npm and AWS.
+Network isolation, `--verify` for more providers, and `audit` for AWS.
 
 ## Licence
 

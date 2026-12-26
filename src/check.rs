@@ -204,6 +204,11 @@ fn suspicious(line: &str) -> Option<(Level, String)> {
     Some((Level::Review, reason.to_string()))
 }
 
+/// Install scripts of Shai-Hulud 2.0 and ChainDrop.
+pub(crate) fn known_install_script(script: &str) -> bool {
+    script.contains("setup_bun.js") || script.trim() == "node setup.mjs"
+}
+
 impl Report {
     pub fn advisory_count(&self) -> usize {
         self.advisories.values().map(Vec::len).sum()
@@ -468,7 +473,7 @@ impl Report {
         };
         for event in ["preinstall", "install", "postinstall"] {
             let script = manifest["scripts"][event].as_str().unwrap_or("");
-            if script.contains("setup_bun.js") || script.trim() == "node setup.mjs" {
+            if known_install_script(script) {
                 let reason = format!("{event} script matches Shai-Hulud 2.0 or ChainDrop");
                 self.add(Level::Known, path.display(), reason);
             }

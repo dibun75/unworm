@@ -17,7 +17,7 @@ Usage:
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm undo QUARANTINE_DIR
-  unworm audit --github --since YYYY-MM-DD
+  unworm audit [--github] [--npm] --since YYYY-MM-DD
 
 inventory  Lists where credentials are usually stored. Never opens those files.
            With --verify it asks GitHub and npm, through their own commands (gh
@@ -28,8 +28,8 @@ respond    Runs the check, then prints a step-by-step plan in a safe order.
            With --apply it also does the evidence, stop and move-aside steps,
            asking before each one.
 undo       Puts back the files that respond --apply moved aside.
-audit      Lists what was done in your name on GitHub since that day. Sends
-           read-only requests to github.com through your GitHub CLI (gh) login.
+audit      Lists what was done in your name on GitHub or npm since that day.
+           Sends read-only requests through your own gh and npm logins.
 
 Only respond --apply and undo change anything. Only audit and
 inventory --verify use the network.
@@ -124,21 +124,7 @@ fn main() -> ExitCode {
         Some("inventory") => inventory,
         Some("check") => run_check,
         Some("respond") => run_respond,
-        Some("audit") => {
-            let words: Vec<String> = args[1..]
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            let words: Vec<&str> = words.iter().map(String::as_str).collect();
-            return match words[..] {
-                ["--github", "--since", day] | ["--since", day, "--github"]
-                    if audit::is_date(day) =>
-                {
-                    run_audit(day)
-                }
-                _ => fail("audit needs --github and --since YYYY-MM-DD"),
-            };
-        }
+        Some("audit") => return run_audit(&args[1..]),
         Some("undo") if args.len() == 2 => return undo(PathBuf::from(&args[1])),
         Some("undo") => return fail("undo needs one quarantine folder"),
         Some("-V" | "--version") => {
@@ -219,16 +205,67 @@ fn scan(options: &Options) -> check::Report {
     report
 }
 
-fn run_audit(since: &str) -> ExitCode {
-    let audit = match Audit::github(since) {
-        Ok(audit) => audit,
-        Err(e) => {
-            eprintln!("unworm: cannot ask GitHub: {e}");
-            return ExitCode::FAILURE;
+fn run_audit(args: &[OsString]) -> ExitCode {
+    let (mut github, mut npm, mut since) = (false, false, None);
+    let mut args = args.iter().map(|a| a.to_string_lossy());
+    while let Some(arg) = args.next() {
+        match arg.as_ref() {
+            "--github" => github = true,
+            "--npm" => npm = true,
+            "--since" => since = args.next().filter(|day| audit::is_date(day)),
+            _ => return fail(&format!("unknown option {arg:?}")),
+        }
+    }
+    let Some(since) = since.filter(|_| github || npm) else {
+        return fail("audit needs --github or --npm, and --since YYYY-MM-DD");
+    };
+    let (mut known, mut incomplete) = (false, false);
+    let mut show = |provider: &str, result: Result<Audit, String>, pages: &[&str]| {
+        match result {
+            Ok(audit) => {
+                known |= audit.entries.iter().any(|e| e.level == Level::Known);
+                incomplete |= !audit.errors.is_empty();
+                print_audit(provider, &since, &audit);
+            }
+            Err(e) => {
+                incomplete = true;
+                eprintln!("unworm: cannot ask {provider}: {e}");
+            }
+        }
+        println!("Also check these pages yourself:");
+        for page in pages {
+            println!("  {page}");
         }
     };
+    if github {
+        let pages = [
+            "https://github.com/settings/security-log",
+            "https://github.com/settings/applications",
+            "https://github.com/settings/keys",
+            "https://github.com/settings/tokens",
+        ];
+        show("GitHub", Audit::github(&since), &pages);
+    }
+    if npm {
+        let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
+        let result = match home {
+            Some(home) => Audit::npm(&since, &PathBuf::from(home)),
+            None => Err("cannot find your home folder".to_string()),
+        };
+        show("npm", result, &["https://www.npmjs.com/settings/~/tokens"]);
+    }
+    if known {
+        ExitCode::from(3)
+    } else if incomplete {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn print_audit(provider: &str, since: &str, audit: &Audit) {
     println!(
-        "GitHub activity of {} since {since}, times in UTC\n",
+        "{provider} activity of {} since {since}, times in UTC\n",
         audit.login
     );
     for entry in &audit.entries {
@@ -236,28 +273,16 @@ fn run_audit(since: &str) -> ExitCode {
             Level::Known => "KNOWN SIGN",
             Level::Review => "",
         };
-        // Names come from GitHub, so control characters are removed.
+        // Names come from the provider, so control characters are removed.
         let text: String = entry.text.chars().filter(|c| !c.is_control()).collect();
-        println!("{:<20} {label:<10} {text}", entry.time);
+        println!("{:<24} {label:<10} {text}", entry.time);
     }
     println!(
-        "\n{} item(s). Look for anything you did not do yourself.\n\
-         Also check these pages yourself:\n  \
-         https://github.com/settings/security-log\n  \
-         https://github.com/settings/applications\n  \
-         https://github.com/settings/keys\n  \
-         https://github.com/settings/tokens",
+        "\n{} item(s). Look for anything you did not do yourself.",
         audit.entries.len()
     );
     for (what, why) in &audit.errors {
         eprintln!("not fully checked: {what}: {why}");
-    }
-    if audit.entries.iter().any(|e| e.level == Level::Known) {
-        ExitCode::from(3)
-    } else if !audit.errors.is_empty() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
     }
 }
 

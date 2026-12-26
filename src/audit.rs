@@ -93,12 +93,18 @@ fn get(path: &str, paginate: bool) -> Result<Vec<Value>, String> {
     Ok(items)
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 
 impl Audit {
-    fn add(&mut self, level: Level, time: &str, text: String) {
+    pub(crate) fn sort(&mut self) {
+        self.entries
+            .sort_by(|a, b| (&a.time, &a.text).cmp(&(&b.time, &b.text)));
+        self.errors.sort();
+    }
+
+    pub(crate) fn add(&mut self, level: Level, time: &str, text: String) {
         self.entries.push(Entry {
             level,
             time: time.to_string(),
@@ -126,10 +132,7 @@ impl Audit {
         audit.keys(since);
         audit.events(since);
         audit.repositories(since);
-        audit
-            .entries
-            .sort_by(|a, b| (&a.time, &a.text).cmp(&(&b.time, &b.text)));
-        audit.errors.sort();
+        audit.sort();
         Ok(audit)
     }
 

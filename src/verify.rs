@@ -74,7 +74,8 @@ pub fn github() -> State {
     State::Works(format!("signed in as {login}, {scopes}, {expiry}"))
 }
 
-fn npm(home: &Path) -> Command {
+/// `npm`, talking to npmjs.com only.
+pub(crate) fn npm(home: &Path) -> Command {
     let mut command = Command::new("npm");
     // Started in the home folder, so a project's .npmrc has no effect.
     command

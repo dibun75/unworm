@@ -3,6 +3,7 @@
 
 pub mod apply;
 pub mod audit;
+mod audit_npm;
 pub mod check;
 mod lockfile;
 pub mod respond;
