@@ -38,6 +38,9 @@ disconnected and copy the `unworm` program over from a clean one.
 | Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
 | Windows | Not supported |
 
+On Linux, the checks added in 0.2.0 (Python packages, package caches, desktop
+keyrings and Miasma) were tested on Debian 13 on ARM only.
+
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
 
@@ -102,8 +105,8 @@ it, packages are not compared with any list. It covers:
   PDM and Pipenv lockfiles, `pylock.toml`, and exact versions in
   `requirements*.txt`.
 - The npm, npx, Yarn, pnpm, Bun, pip and uv download caches in their usual
-  places. A bad package that is only in a cache is listed for review, because it was downloaded but may
-  never have been installed.
+  places. A bad package that is only in a cache is listed for review, because it
+  was downloaded but may never have been installed.
 
 Worms change their file names. Finding nothing is not proof that a machine is
 clean. Source archives in the pip cache and binary `bun.lockb` files are not
@@ -112,7 +115,8 @@ checked.
 ## `unworm respond`
 
 Runs the check and prints a plan in a safe order: isolate, save evidence,
-remove, confirm, rotate, audit. By itself it changes nothing. The order matters because some worms destroy files when a stolen token is
+remove, confirm, rotate, audit. By itself it changes nothing.
+The order matters because some worms destroy files when a stolen token is
 revoked.
 
 `unworm respond --apply` also carries out part of the plan, asking before each
