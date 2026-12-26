@@ -1,14 +1,15 @@
 [package]
 name = "unworm"
-version = "0.1.0-dev"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.79"
-description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. First command: a read-only credential inventory."
+description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. Finds credentials and worm traces, and guides a safe response."
 license = "Apache-2.0"
+repository = "https://github.com/dibun75/unworm"
 readme = "README.md"
 keywords = ["security", "incident-response", "credentials", "supply-chain", "cli"]
 categories = ["command-line-utilities"]
-include = ["/src/**", "/tests/**", "/README.md", "/LICENSE"]
+include = ["/src/**", "/tests/**", "/examples/fake_worm.rs", "/README.md", "/LICENSE"]
 
 [lints.rust]
 unsafe_code = "forbid"

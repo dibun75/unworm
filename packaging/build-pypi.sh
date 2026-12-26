@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 src=target/pypi-src
 out=$PWD/target/pypi
 rm -rf "$src" "$out" && mkdir -p "$src"
-cp -R src tests Cargo.toml Cargo.lock LICENSE README.md packaging/pypi/pyproject.toml "$src/"
+cp -R src tests examples Cargo.toml Cargo.lock LICENSE README.md packaging/pypi/pyproject.toml "$src/"
 cd "$src"
 uvx 'maturin>=1.7,<2' sdist --out "$out"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do

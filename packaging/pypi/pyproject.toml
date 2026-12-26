@@ -4,13 +4,16 @@ build-backend = "maturin"
 
 [project]
 name = "unworm"
-version = "0.0.1"
-description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. First command: a read-only credential inventory."
+version = "0.1.0"
+description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. Finds credentials and worm traces, and guides a safe response."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.8"
 keywords = ["security", "incident-response", "credentials", "supply-chain", "cli"]
+
+[project.urls]
+Repository = "https://github.com/dibun75/unworm"
 
 [tool.maturin]
 bindings = "bin"

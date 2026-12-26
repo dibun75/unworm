@@ -1,8 +1,35 @@
 # unworm
 
 A local-only incident kit for developer machines hit by credential-stealing
-supply-chain worms. Early development. Version 0.0.1 has only `inventory`;
-`check` and `respond` are in the source but not released.
+supply-chain worms. It lists the credentials a worm could have taken, looks for
+traces of known worms, and guides you through a response in a safe order.
+
+**Do not revoke your tokens first.** Some of these worms destroy files when a
+stolen token stops working. Disconnect the machine, then run `unworm respond`.
+
+## Install
+
+```
+cargo install unworm             # with Rust
+npm install -g @dibun/unworm     # with Node.js
+pipx install unworm              # with Python
+```
+
+Install it before you need it. If you think a machine is infected, keep it
+disconnected and copy the `unworm` program over from a clean one.
+
+## What has been tested
+
+| System | State |
+|---|---|
+| macOS on Apple silicon | Tested, except stopping a real LaunchAgent |
+| macOS on Intel | Only started, under Rosetta |
+| Linux on ARM (Alpine, Debian 13) | Tested in virtual machines, including stopping systemd services |
+| Linux on Intel | Built, **not tested** |
+| Windows | Not supported |
+
+This is an early version, tested only against harmless imitations of the worms.
+Read the plan that `unworm respond` prints before you use `--apply`.
 
 ## `unworm inventory`
 
