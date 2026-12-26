@@ -4,6 +4,8 @@ A local-only incident kit for developer machines hit by credential-stealing
 supply-chain worms. It lists the credentials a worm could have taken, looks for
 traces of known worms, and guides you through a response in a safe order.
 
+Website: [unworm.dev](https://unworm.dev)
+
 **Do not revoke your tokens first.** Some of these worms destroy files when a
 stolen token stops working. Disconnect the machine, then run `unworm respond`.
 
