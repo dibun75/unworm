@@ -70,6 +70,26 @@ figcaption { margin-top: .75rem; font-size: 1.0625rem; }
 .check b { color: var(--label); }
 mark { background: var(--worm); color: var(--ink); padding: .05em .3em; }
 
+/* Worms drift past a scan line in the middle of the screen. Drawn by worms.js. */
+.scan { position: relative; margin-top: var(--gap); padding-block: clamp(3.5rem, 7vw, 5.5rem); background: var(--ink); color: #eaf2f8; }
+.scan a { color: inherit; }
+.scan :focus-visible, .scan:focus-visible { outline-color: var(--label); }
+.scan-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem 2rem; }
+.scan h2 { max-width: 18ch; }
+.scan button { flex: none; min-width: 5.5rem; font: 600 1.0625rem Atkinson, sans-serif; color: inherit; background: none; border: 2px solid currentColor; border-radius: .5rem; padding: .5rem 1rem; cursor: pointer; }
+.scan button:hover { background: #eaf2f8; color: var(--ink); }
+.reel { position: relative; overflow-x: auto; scrollbar-width: none; margin-block: 1rem 2.5rem; }
+.reel::-webkit-scrollbar { display: none; }
+.reel ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 3rem; width: max-content; }
+.reel li { width: min(80vw, 30rem); }
+.reel canvas { display: block; width: 100%; height: var(--worm-height); }
+.reel h3 { font: 850 clamp(1.6rem, 2.6vw, 2.1rem)/1.1 Anybody, sans-serif; font-stretch: 150%; letter-spacing: -.02em; margin: 1rem 0 .6rem; }
+.reel p { margin: 0 0 .7rem; }
+.reel code { padding: .1em .35em; border-radius: .25rem; background: #24406f; transition: background-color .3s, color .3s; }
+.reel .seen code { background: var(--worm); color: var(--ink); }
+.stage { --worm-height: clamp(17rem, 30vw, 23rem); position: relative; }
+.stage::after { content: ""; position: absolute; left: 50%; top: -1rem; height: calc(var(--worm-height) + 1.5rem); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 26px 6px rgb(242 145 164 / .6); mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); pointer-events: none; }
+
 .order { padding-top: var(--gap); }
 .order h2 { max-width: 18ch; }
 /* The worm picture bends six times, at even distances: one bend for each step. */
@@ -84,7 +104,6 @@ mark { background: var(--worm); color: var(--ink); padding: .05em .3em; }
 .limits { padding-block: var(--gap); }
 .limits ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 4rem; }
 .limits strong { display: block; font-size: 1.25rem; }
-.limits ul + p { margin: 1.75rem 0 0; }
 .end { background: var(--ink); color: #eaf2f8; padding-block: clamp(4rem, 8vw, 6.5rem); }
 .end a { color: inherit; }
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2rem; margin: 2rem 0 0; }
@@ -120,3 +139,4 @@ footer nav { flex-direction: column; gap: .35rem; }
   .check pre { font-size: .875rem; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .reel ul { padding-inline: max(1.25rem, (100vw - 76rem) / 2); } }

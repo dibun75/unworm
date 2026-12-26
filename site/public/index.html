@@ -17,6 +17,7 @@
 <link rel="preload" href="fonts/display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="copy.js" defer></script>
+<script src="worms.js" type="module"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -93,6 +94,39 @@ KNOWN SIGN  "code/shop/package-lock.json"
   </figure>
 </section>
 
+<section class="scan" id="worms" aria-labelledby="worms-title">
+  <div class="wrap scan-head">
+    <h2 id="worms-title">Unworm knows 4 worm families</h2>
+  </div>
+  <div class="stage"><div class="reel" tabindex="0" role="region" aria-label="The four worm families">
+    <ul>
+      <li data-shape="hulud">
+        <h3>Shai-Hulud</h3>
+        <p>Since September 2025. Steals keys, then uses them to publish infected versions of its victims’ own npm packages.</p>
+        <p class="tell">Gives itself away with <code>setup_bun.js</code></p>
+      </li>
+      <li data-shape="mini">
+        <h3>Mini Shai-Hulud</h3>
+        <p>Since April 2026. Can install a background service that wipes your home folder if you revoke a stolen GitHub token.</p>
+        <p class="tell">Gives itself away with <code>gh-token-monitor</code></p>
+      </li>
+      <li data-shape="miasma">
+        <h3>Miasma</h3>
+        <p>Since June 2026. Built from Mini Shai-Hulud. Hides in the settings of coding tools, so opening an infected project can start it.</p>
+        <p class="tell">Gives itself away with <code>~/.config/.miasma</code></p>
+      </li>
+      <li data-shape="chain">
+        <h3>ChainDrop</h3>
+        <p>Since August 2026. Runs when you install an infected npm package, and again when you open the project in VS Code.</p>
+        <p class="tell">Gives itself away with <code>.claude/math_init.js</code></p>
+      </li>
+    </ul>
+  </div></div>
+  <div class="wrap">
+    <p>Last updated 27 December 2026, from Unit 42’s reports on <a href="https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/">npm attacks</a> and <a href="https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/">ChainDrop</a>. A new worm can spread before anyone has described it. For new cases, follow <a href="https://osv.dev">OSV</a> and <a href="https://github.com/advisories?query=type%3Amalware">GitHub’s malware advisories</a>.</p>
+  </div>
+</section>
+
 <section class="order" id="order" aria-labelledby="order-title">
   <div class="wrap">
     <h2 id="order-title">Six steps, and the order matters</h2>
@@ -118,17 +152,6 @@ KNOWN SIGN  "code/shop/package-lock.json"
     <p>Quarantined files are moved, never erased. If Unworm takes something it shouldn’t have, <code>unworm undo</code> puts the files back where they were.</p>
     <p>There is no account, no server and no tracking. Nothing it finds is sent to us or anyone else. Only <code>audit</code> and <code>inventory --verify</code> go online, through your own <code>gh</code> and <code>npm</code> logins, and Unworm never reads the tokens.</p>
   </div>
-</section>
-
-<section class="limits wrap" id="worms">
-  <h2>Worms Unworm knows</h2>
-  <ul>
-    <li><strong>Shai-Hulud, since September 2025.</strong> Steals keys, then uses them to publish infected versions of its victims’ own npm packages.</li>
-    <li><strong>Mini Shai-Hulud, since April 2026.</strong> Can install a background service that wipes your home folder if you revoke a stolen GitHub token.</li>
-    <li><strong>Miasma, since June 2026.</strong> Built from Mini Shai-Hulud. Also hides in the settings of coding tools, so opening an infected project can start it.</li>
-    <li><strong>ChainDrop, since August 2026.</strong> Runs when you install an infected npm package, and leaves a task that starts when you open the project in VS Code.</li>
-  </ul>
-  <p>Last updated 26 December 2026, from Unit 42’s reports on <a href="https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/">npm attacks</a> and <a href="https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/">ChainDrop</a>. A new worm can spread before anyone has described it. For new cases, follow <a href="https://osv.dev">OSV</a> and <a href="https://github.com/advisories?query=type%3Amalware">GitHub’s malware advisories</a>.</p>
 </section>
 
 <section class="limits wrap" id="limits">
