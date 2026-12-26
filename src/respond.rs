@@ -3,8 +3,7 @@
 use std::path::Path;
 
 use crate::check::{Finding, Level};
-use crate::clean;
-use crate::lockfile::is_lockfile;
+use crate::{clean, lockfile, python};
 
 /// Where to replace each kind of credential, most urgent first. npm comes first
 /// because a stolen npm token lets the worm spread to other people.
@@ -50,6 +49,7 @@ enum Action {
     Quarantine(String),
     Edit(String),
     Package(String),
+    PythonPackage(String),
 }
 
 fn action(finding: &Finding) -> Action {
@@ -70,7 +70,12 @@ fn action(finding: &Finding) -> Action {
             _ => place,
         };
         Action::Unload(file)
-    } else if place.contains("/node_modules/") || is_lockfile(&name) || name == "package.json" {
+    } else if python::is_lockfile(&name) || python::installed(&name).is_some() {
+        Action::PythonPackage(place)
+    } else if place.contains("/node_modules/")
+        || lockfile::is_lockfile(&name)
+        || name == "package.json"
+    {
         Action::Package(place)
     } else if has_line || name.starts_with("settings.") || name == "tasks.json" {
         Action::Edit(place)
@@ -113,6 +118,9 @@ pub(crate) fn steps(findings: &[Finding]) -> Steps {
                     steps.by_hand.push(item);
                 }
             }
+            Action::PythonPackage(place) => steps.by_hand.push(format!(
+                "Remove the bad package, then rebuild the Python environment: {place:?}"
+            )),
         }
     }
     steps

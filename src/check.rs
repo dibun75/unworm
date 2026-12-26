@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::{clean, lockfile, system};
+use crate::lockfile::{self, Package};
+use crate::{clean, python, system};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -41,8 +42,40 @@ struct Advisory {
 pub struct Report {
     pub findings: Vec<Finding>,
     pub errors: Vec<(String, String)>,
-    pub packages_seen: usize,
-    advisories: HashMap<String, Vec<Advisory>>,
+    /// Packages seen, by ecosystem.
+    pub packages_seen: HashMap<Ecosystem, usize>,
+    advisories: HashMap<(Ecosystem, String), Vec<Advisory>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ecosystem {
+    Npm,
+    PyPI,
+}
+
+impl Ecosystem {
+    /// The name in OSV records.
+    pub fn name(self) -> &'static str {
+        match self {
+            Ecosystem::Npm => "npm",
+            Ecosystem::PyPI => "PyPI",
+        }
+    }
+
+    fn key(self, package: &str) -> (Self, String) {
+        let name = match self {
+            Ecosystem::Npm => package.to_string(),
+            Ecosystem::PyPI => python::normalise(package),
+        };
+        (self, name)
+    }
+}
+
+/// Whether a package is in use, or only in a download cache.
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Used,
+    Cached,
 }
 
 /// Files the worms create in the home folder.
@@ -119,7 +152,21 @@ const GLOBAL_PACKAGES: &[&str] = &[
     ".config/yarn/global",
 ];
 
-const SKIP_DIRS: &[&str] = &["target", ".venv", "venv"];
+/// Folders with Python installations, each with its packages in
+/// `lib/python*/site-packages`.
+const PYTHONS: &[&str] = &[
+    ".local",
+    ".pyenv/versions/*",
+    ".local/share/uv/tools/*",
+    ".local/share/uv/python/*",
+    ".local/pipx/venvs/*",
+    ".local/share/pipx/venvs/*",
+    "miniconda3",
+    "anaconda3",
+    "miniforge3",
+];
+
+const SKIP_DIRS: &[&str] = &["target"];
 const MAX_DEPTH: usize = 40;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
@@ -141,6 +188,17 @@ fn read(path: &Path) -> io::Result<Option<String>> {
         return Err(io::Error::other("file is too large"));
     }
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// The last part of a file, where a wheel lists the names of its files.
+fn read_end(path: &Path) -> io::Result<Vec<u8>> {
+    const END: u64 = 1024 * 1024;
+    let mut file = fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(END);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(END).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Whether this process id still belongs to a known worm. Ids get reused.
@@ -207,8 +265,9 @@ pub(crate) fn known_install_script(script: &str) -> bool {
 }
 
 impl Report {
-    pub fn advisory_count(&self) -> usize {
-        self.advisories.values().map(Vec::len).sum()
+    pub fn advisory_count(&self, ecosystem: Ecosystem) -> usize {
+        let of_this = self.advisories.iter().filter(|(key, _)| key.0 == ecosystem);
+        of_this.map(|(_, records)| records.len()).sum()
     }
 
     fn add(&mut self, level: Level, place: impl ToString, reason: impl Into<String>) {
@@ -298,6 +357,109 @@ impl Report {
         for version in self.list(&home.join(".nvm/versions/node")) {
             self.walk(&version.join("lib/node_modules"), 0);
         }
+        for rel in PYTHONS {
+            match rel.strip_suffix("/*") {
+                Some(parent) => {
+                    for dir in self.list(&home.join(parent)) {
+                        self.scan_python(&dir);
+                    }
+                }
+                None => self.scan_python(&home.join(rel)),
+            }
+        }
+        // Python's own user folder on macOS.
+        for version in self.list(&home.join("Library/Python")) {
+            self.scan_python(&version);
+        }
+        self.scan_caches(home);
+    }
+
+    /// Installed packages of one Python installation.
+    fn scan_python(&mut self, root: &Path) {
+        if !root.is_dir() {
+            return;
+        }
+        for lib in self.list(&root.join("lib")) {
+            if lib
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("python"))
+            {
+                self.walk(&lib.join("site-packages"), 0);
+                // Debian and Ubuntu use this name for system packages.
+                self.walk(&lib.join("dist-packages"), 0);
+            }
+        }
+    }
+
+    /// Packages that npm, npx, pip and uv have downloaded. This shows that a
+    /// package was fetched, not that it was installed or ran.
+    fn scan_caches(&mut self, home: &Path) {
+        self.scan_npm_cache(&home.join(".npm/_cacache/index-v5"));
+        for run in self.list(&home.join(".npm/_npx")) {
+            self.walk(&run.join("node_modules"), 0);
+        }
+        for cache in ["Library/Caches/pip", ".cache/pip"] {
+            for folder in ["http-v2", "http"] {
+                self.scan_pip_cache(&home.join(cache).join(folder));
+            }
+        }
+        for cache in [".cache/uv", "Library/Caches/uv"] {
+            for archive in self.list(&home.join(cache).join("archive-v0")) {
+                if !archive.is_dir() {
+                    continue;
+                }
+                for path in self.list(&archive) {
+                    self.check_installed(&path, State::Cached);
+                }
+            }
+        }
+    }
+
+    /// Every file below a cache folder. Links are not followed.
+    fn cache_files(&mut self, dir: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for path in self.list(&folder) {
+                match fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_dir() => folders.push(path),
+                    Ok(meta) if meta.is_file() => files.push(path),
+                    Ok(_) => {}
+                    Err(e) => self.error(path.display(), e),
+                }
+            }
+        }
+        files
+    }
+
+    fn scan_npm_cache(&mut self, index: &Path) {
+        for path in self.cache_files(index) {
+            for (name, version) in lockfile::npm_cache(&self.read(&path).unwrap_or_default()) {
+                self.check_package(&path, Ecosystem::Npm, &name, &version, State::Cached);
+            }
+        }
+    }
+
+    fn scan_pip_cache(&mut self, dir: &Path) {
+        for path in self.cache_files(dir) {
+            match read_end(&path) {
+                Ok(bytes) => {
+                    if let Some((name, version)) = python::wheel(&bytes) {
+                        let pypi = Ecosystem::PyPI;
+                        self.check_package(&path, pypi, &name, &version, State::Cached);
+                    }
+                }
+                Err(e) => self.error(path.display(), e),
+            }
+        }
+    }
+
+    /// An installed Python package is known by the name of its metadata folder.
+    fn check_installed(&mut self, path: &Path, state: State) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some((name, version)) = python::installed(&name) {
+            self.check_package(path, Ecosystem::PyPI, &name, &version, state);
+        }
     }
 
     /// Live state of this machine: crontab, running processes, linger and
@@ -341,6 +503,9 @@ impl Report {
         ] {
             self.walk(Path::new(dir), 0);
         }
+        for root in ["/opt/homebrew", "/usr/local", "/usr"] {
+            self.scan_python(Path::new(root));
+        }
     }
 
     /// Command lines can contain secrets, so only the process id is reported.
@@ -380,6 +545,7 @@ impl Report {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            self.check_installed(&path, State::Used);
             if meta.is_dir() {
                 if name == ".git" {
                     self.scan_git_hooks(&path.join("hooks"));
@@ -403,7 +569,9 @@ impl Report {
             } else if path.ends_with(".vscode/tasks.json") {
                 self.scan_vscode_tasks(&path);
             } else if lockfile::is_lockfile(&name) {
-                self.scan_lockfile(&path, &name);
+                self.scan_lockfile(&path, &name, Ecosystem::Npm, lockfile::parse);
+            } else if python::is_lockfile(&name) {
+                self.scan_lockfile(&path, &name, Ecosystem::PyPI, python::parse);
             } else if name == "package.json" {
                 self.scan_manifest(&path);
             }
@@ -451,12 +619,18 @@ impl Report {
         }
     }
 
-    fn scan_lockfile(&mut self, path: &Path, name: &str) {
+    fn scan_lockfile(
+        &mut self,
+        path: &Path,
+        name: &str,
+        ecosystem: Ecosystem,
+        parse: fn(&str, &str) -> Result<Vec<Package>, &'static str>,
+    ) {
         let Some(text) = self.read(path) else { return };
-        match lockfile::parse(name, &text) {
+        match parse(name, &text) {
             Ok(packages) => {
                 for (package, version) in packages {
-                    self.check_package(path, &package, &version);
+                    self.check_package(path, ecosystem, &package, &version, State::Used);
                 }
             }
             Err(why) => self.error(path.display(), why),
@@ -480,16 +654,34 @@ impl Report {
             if let (Some(name), Some(version)) =
                 (manifest["name"].as_str(), manifest["version"].as_str())
             {
-                self.check_package(path, name, version);
+                self.check_package(path, Ecosystem::Npm, name, version, State::Used);
             }
         }
     }
 
-    fn check_package(&mut self, path: &Path, name: &str, version: &str) {
-        self.packages_seen += 1;
+    fn check_package(
+        &mut self,
+        path: &Path,
+        ecosystem: Ecosystem,
+        name: &str,
+        version: &str,
+        state: State,
+    ) {
+        *self.packages_seen.entry(ecosystem).or_default() += 1;
         let mut hits = Vec::new();
-        for advisory in self.advisories.get(name).into_iter().flatten() {
-            if advisory.all || advisory.versions.contains(version) {
+        let key = ecosystem.key(name);
+        for advisory in self.advisories.get(&key).into_iter().flatten() {
+            let bad = advisory.all || advisory.versions.contains(version);
+            if bad && state == State::Cached {
+                hits.push((
+                    Level::Review,
+                    format!(
+                        "{name} {version} is malicious ({}) and was downloaded to this cache. \
+                         Find out if it was installed",
+                        advisory.id
+                    ),
+                ));
+            } else if bad {
                 hits.push((
                     Level::Known,
                     format!("{name} {version} is malicious ({})", advisory.id),
@@ -509,7 +701,7 @@ impl Report {
         }
     }
 
-    /// Load OSV records (https://osv.dev) for malicious npm packages.
+    /// Load OSV records (https://osv.dev) for malicious npm and PyPI packages.
     pub fn load_advisories(&mut self, dir: &Path) {
         for path in self.list(dir) {
             if path.is_dir() {
@@ -536,9 +728,12 @@ impl Report {
         }
         for affected in record["affected"].as_array().into_iter().flatten() {
             let package = &affected["package"];
-            let (Some("npm"), Some(name)) =
-                (package["ecosystem"].as_str(), package["name"].as_str())
-            else {
+            let ecosystem = match package["ecosystem"].as_str() {
+                Some("npm") => Ecosystem::Npm,
+                Some("PyPI") => Ecosystem::PyPI,
+                _ => continue,
+            };
+            let Some(name) = package["name"].as_str() else {
                 continue;
             };
             let mut advisory = Advisory {
@@ -560,7 +755,7 @@ impl Report {
                 }
             }
             self.advisories
-                .entry(name.to_string())
+                .entry(ecosystem.key(name))
                 .or_default()
                 .push(advisory);
         }

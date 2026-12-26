@@ -57,8 +57,15 @@ permissions only: it never opens a credential file, so it cannot show a
 secret. A listed file may turn out to hold no credential.
 
 Files that other users on the machine can read are flagged on macOS and Linux.
-Credentials kept elsewhere, such as in the system keychain or in environment
-variables, are not detected.
+
+It also names:
+
+- Developer logins in the macOS keychain: GitHub CLI, Git (GitHub, GitLab,
+  Bitbucket), PyPI, crates.io, Docker, Claude Code and Codex. It asks macOS if
+  each one exists and never asks for the password. Keyrings on Linux are not
+  checked.
+- Environment variables that look like credentials, such as `NPM_TOKEN`, in the
+  terminal where you run it. Values are never shown.
 
 `--projects` goes 8 folders deep, does not follow symbolic links, and skips
 `.git`, `node_modules`, `target`, `.venv` and `venv`.
@@ -76,19 +83,29 @@ crontab, git hooks, and Claude Code and VS Code project settings.
 
 ```
 unworm check --projects ~/code
-unworm check --projects ~/code --advisories ~/osv-npm
+unworm check --projects ~/code --advisories ~/osv
 ```
 
 It is read-only and makes no network calls. It has to read these files, but it
 only shows paths, line numbers and reasons, never their contents.
 
-`--advisories` compares lockfiles (npm, Yarn, pnpm, Bun) and installed npm
-packages with [OSV](https://osv.dev) malicious-package records that you have
-downloaded. Without it, packages are not compared with any list.
+`--advisories` compares packages with [OSV](https://osv.dev) malicious-package
+records that you have downloaded and unpacked
+([npm](https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip),
+[PyPI](https://storage.googleapis.com/osv-vulnerabilities/PyPI/all.zip)). Without
+it, packages are not compared with any list. It covers:
+
+- npm: installed packages, and npm, Yarn, pnpm and Bun lockfiles.
+- Python: installed packages, including virtual environments, and Poetry, uv,
+  PDM and Pipenv lockfiles, `pylock.toml`, and exact versions in
+  `requirements*.txt`.
+- The npm, npx, pip and uv download caches in their usual places. A bad package
+  that is only in a cache is listed for review, because it was downloaded but may
+  never have been installed.
 
 Worms change their file names. Finding nothing is not proof that a machine is
-clean. Package manager caches, PyPI packages and binary `bun.lockb` files are
-not checked.
+clean. Yarn, pnpm and Bun caches, source archives in the pip cache, and binary
+`bun.lockb` files are not checked.
 
 ## `unworm respond`
 

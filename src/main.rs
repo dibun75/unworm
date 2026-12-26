@@ -4,9 +4,10 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use unworm::ambient;
 use unworm::apply;
 use unworm::audit::{self, Audit};
-use unworm::check::{self, Level};
+use unworm::check::{self, Ecosystem, Level};
 use unworm::clean;
 use unworm::verify::{self, State};
 
@@ -21,6 +22,8 @@ Usage:
   unworm audit [--github] [--npm] --since YYYY-MM-DD
 
 inventory  Lists where credentials are usually stored. Never opens those files.
+           Also names logins in the macOS keychain and environment variables that
+           look like credentials, never their values.
            With --verify it asks GitHub and npm, through their own commands (gh
            and npm), if your saved logins still work.
 check      Looks for signs of known credential-stealing worms. Shows file paths
@@ -41,6 +44,7 @@ Options:
   --projects DIR    Also check projects below DIR (repeatable)
   --apply           respond: carry out steps, asking before each one
   --advisories DIR  Folder of OSV malicious-package files (MAL-*.json)
+                    for npm, PyPI or both
   -h, --help        Show this help
   -V, --version     Show the version
 
@@ -162,6 +166,8 @@ fn inventory(options: &Options) -> ExitCode {
         "\n{} possible credential location(s). No file was opened.",
         report.findings.len()
     );
+    let ambient = Ambient::of(options);
+    ambient.print();
     for (path, kind) in &report.errors {
         eprintln!("could not check {path:?}: {kind}");
     }
@@ -185,10 +191,54 @@ fn inventory(options: &Options) -> ExitCode {
         }
         println!("Not asked: every other login in the list.");
     }
-    if report.errors.is_empty() && !unknown {
+    if report.errors.is_empty() && ambient.error.is_none() && !unknown {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// Credentials of this user that are not files.
+#[derive(Default)]
+struct Ambient {
+    keychain: Vec<(&'static str, &'static str)>,
+    variables: Vec<String>,
+    error: Option<String>,
+}
+
+impl Ambient {
+    fn of(options: &Options) -> Self {
+        // Another home folder has nothing to do with this user's session.
+        if !options.own_home {
+            return Self::default();
+        }
+        let (keychain, error) = match ambient::keychain() {
+            Ok(found) => (found, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        Ambient {
+            keychain,
+            variables: ambient::variables(env::vars_os().map(|(name, _)| name)),
+            error,
+        }
+    }
+
+    fn print(&self) {
+        if !self.keychain.is_empty() {
+            println!("\nSaved in the macOS keychain (names only, no password was read):");
+            for (kind, name) in &self.keychain {
+                println!("{kind:<16} {name}");
+            }
+        }
+        if !self.variables.is_empty() {
+            println!("\nEnvironment variables that look like credentials (names only):");
+            for name in &self.variables {
+                println!("  {}", clean(name));
+            }
+        }
+        if let Some(e) = &self.error {
+            eprintln!("could not check the keychain: {e}");
+        }
     }
 }
 
@@ -313,13 +363,21 @@ fn run_respond(options: &Options) -> ExitCode {
     for dir in &options.projects {
         unworm::scan_projects(dir, &mut inventory);
     }
-    let kinds: Vec<&str> = inventory.findings.iter().map(|f| f.kind).collect();
+    let ambient = Ambient::of(options);
+    let mut kinds: Vec<&str> = inventory.findings.iter().map(|f| f.kind).collect();
+    kinds.extend(ambient.keychain.iter().map(|(kind, _)| *kind));
+    if !ambient.variables.is_empty() {
+        kinds.push("environment variables (names: unworm inventory)");
+    }
     print!("{}", unworm::respond::plan(&report.findings, &kinds));
     for (place, why) in &report.errors {
         eprintln!("could not check {place:?}: {why}");
     }
     for (path, kind) in &inventory.errors {
         eprintln!("could not check {path:?}: {kind}");
+    }
+    if let Some(e) = &ambient.error {
+        eprintln!("could not check the keychain: {e}");
     }
     let infected = report.findings.iter().any(|f| f.level == Level::Known);
     if options.apply && infected {
@@ -329,7 +387,7 @@ fn run_respond(options: &Options) -> ExitCode {
     }
     if infected {
         ExitCode::from(3)
-    } else if !report.errors.is_empty() || !inventory.errors.is_empty() {
+    } else if !report.errors.is_empty() || !inventory.errors.is_empty() || ambient.error.is_some() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -367,18 +425,20 @@ fn run_check(options: &Options) -> ExitCode {
     if options.projects.is_empty() {
         println!("Not checked: projects. Add --projects DIR.");
     }
-    if options.advisories.is_none() {
-        println!(
-            "Not checked: packages against malicious-package advisories ({} package(s) seen).\n\
-             Add --advisories DIR.",
-            report.packages_seen
-        );
-    } else {
-        println!(
-            "Compared {} package(s) with {} malicious npm advisory record(s).",
-            report.packages_seen,
-            report.advisory_count()
-        );
+    for ecosystem in [Ecosystem::Npm, Ecosystem::PyPI] {
+        let name = ecosystem.name();
+        let seen = report.packages_seen.get(&ecosystem).unwrap_or(&0);
+        match report.advisory_count(ecosystem) {
+            0 => println!(
+                "Not checked: {seen} {name} package(s) against malicious-package records.\n\
+                 Add --advisories DIR with {name} records."
+            ),
+            records => {
+                println!(
+                    "Compared {seen} {name} package(s) with {records} malicious {name} record(s)."
+                )
+            }
+        }
     }
     for (place, why) in &report.errors {
         eprintln!("could not check {place:?}: {why}");

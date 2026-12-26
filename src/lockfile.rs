@@ -76,6 +76,40 @@ fn npm_v1(dependencies: &Value, out: &mut Vec<Package>) {
     }
 }
 
+/// Packages in one index file of npm's download cache. The last line about an
+/// address counts, and one without `integrity` means it was removed.
+pub fn npm_cache(text: &str) -> Vec<Package> {
+    let mut entries: Vec<(Package, bool)> = Vec::new();
+    for line in text.lines() {
+        let Some((_, json)) = line.split_once('\t') else {
+            continue;
+        };
+        let Ok(entry) = serde_json::from_str::<Value>(json) else {
+            continue;
+        };
+        let Some(package) = entry["key"].as_str().and_then(tarball) else {
+            continue;
+        };
+        entries.retain(|(known, _)| *known != package);
+        entries.push((package, entry["integrity"].is_string()));
+    }
+    let present = entries.into_iter().filter(|(_, present)| *present);
+    present.map(|(package, _)| package).collect()
+}
+
+/// `https://host/@scope/name/-/name-1.2.3.tgz`
+fn tarball(address: &str) -> Option<Package> {
+    let (before, file) = address.rsplit_once("/-/")?;
+    let mut parts = before.rsplit('/');
+    let last = parts.next()?.replace("%2f", "/").replace("%2F", "/");
+    let scope = parts.next().filter(|part| part.starts_with('@'));
+    let name = scope.map_or(last.clone(), |scope| format!("{scope}/{last}"));
+    let base = name.rsplit('/').next()?;
+    let version = file.strip_prefix(base)?.strip_prefix('-')?;
+    let version = version.split(['?', '#']).next()?.strip_suffix(".tgz")?;
+    Some((name.clone(), version.to_string()))
+}
+
 fn yarn(text: &str) -> Vec<Package> {
     let mut out = Vec::new();
     let mut name: Option<String> = None;
@@ -173,6 +207,24 @@ mod tests {
             &[("@s/b", "2.0.0"), ("a", "1.0.0"), ("real", "3.0.0")],
         );
         assert!(parse("package-lock.json", "{").is_err());
+    }
+
+    #[test]
+    fn npm_cache_index() {
+        let line = |path: &str, integrity: &str| {
+            format!("hash\t{{\"key\":\"make-fetch-happen:request-cache:https://registry.npmjs.org/{path}\",\"integrity\":{integrity}}}\n")
+        };
+        let text = line("@s/b/-/b-2.0.0.tgz", "\"sha512-x\"")
+            + &line("a", "\"sha512-x\"")
+            + &line("a/-/a-1.0.0-beta.1.tgz", "\"sha512-x\"")
+            + &line("gone/-/gone-1.0.0.tgz", "\"sha512-x\"")
+            + &line("gone/-/gone-1.0.0.tgz", "null");
+        let found = npm_cache(&text);
+        let found: Vec<_> = found
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(found, [("@s/b", "2.0.0"), ("a", "1.0.0-beta.1")]);
     }
 
     #[test]

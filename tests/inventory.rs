@@ -113,3 +113,38 @@ fn bad_arguments_fail() {
     assert_eq!(f.run(&["--nope"]).status.code(), Some(2));
     assert_eq!(f.run(&["--projects"]).status.code(), Some(2));
 }
+
+/// Runs as if the fake home folder were this user's own.
+fn run_own(f: &Fixture, command: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_unworm"))
+        .arg(command)
+        .env_clear()
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &f.0)
+        .env("FAKE_API_TOKEN", "FAKE-SECRET-VALUE")
+        .env("EDITOR", "vi")
+        .output()
+        .unwrap();
+    stdout(&out) + &String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn environment_variables_by_name_only() {
+    let f = Fixture::new("variables");
+    let text = run_own(&f, "inventory");
+    assert!(text.contains("FAKE_API_TOKEN"), "{text}");
+    assert!(!text.contains("EDITOR") && !text.contains("FAKE-SECRET-VALUE"));
+    let plan = run_own(&f, "respond");
+    assert!(plan.contains("environment variables"), "{plan}");
+    assert!(!plan.contains("FAKE-SECRET-VALUE"));
+}
+
+#[test]
+fn another_home_folder_does_not_use_this_session() {
+    let out = Command::new(env!("CARGO_BIN_EXE_unworm"))
+        .args(["inventory", "--home"])
+        .arg(&Fixture::new("other-session").0)
+        .env("FAKE_API_TOKEN", "FAKE-SECRET-VALUE")
+        .output()
+        .unwrap();
+    assert!(!stdout(&out).contains("FAKE_API_TOKEN"));
+}

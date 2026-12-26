@@ -145,7 +145,7 @@ fn advisories_match_lockfiles_and_installed_packages() {
     assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("2 known worm sign(s), 0 item(s)"), "{text}");
     assert!(text.contains("evil 1.0.1 is malicious (MAL-1)"), "{text}");
-    assert!(text.contains("Compared 4 package(s) with 2 "), "{text}");
+    assert!(text.contains("Compared 4 npm package(s) with 2 "), "{text}");
 }
 
 #[test]
@@ -173,4 +173,80 @@ fn respond_prints_a_plan_and_changes_nothing() {
     assert!(text.contains("launchctl bootout") && text.contains("- npm:"));
     assert!(!text.contains("FAKE-SECRET-VALUE"));
     assert!(f.0.join(plist).exists() && !f.0.join("home/unworm-quarantine").exists());
+}
+
+const PYPI_RECORD: &str = r#"{"id":"MAL-0000-2","affected":[{"package":
+    {"ecosystem":"PyPI","name":"fake-worm"},"versions":["1.0.1"]}]}"#;
+const NPM_RECORD: &str = r#"{"id":"MAL-0000-1","affected":[{"package":
+    {"ecosystem":"npm","name":"@fake/worm"},"versions":["1.0.1"]}]}"#;
+
+#[test]
+fn malicious_python_packages() {
+    let f = Fixture::new("python");
+    let site = "lib/python3.12/site-packages/Fake_Worm-1.0.1.dist-info/METADATA";
+    f.file("osv/pypi/MAL-0000-2.json", PYPI_RECORD)
+        .file(&format!("code/app/.venv/{site}"), "")
+        .file(&format!("home/.local/{site}"), "")
+        .file(
+            "code/app/requirements.txt",
+            "fake_worm==1.0.1\nother==2.0\n",
+        )
+        .file(
+            "code/lib/uv.lock",
+            "[[package]]\nname = \"fake-worm\"\nversion = \"1.0.0\"\n",
+        );
+    let (code, text) = f.run(true);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("3 known worm sign(s), 0 item"), "{text}");
+    assert!(
+        text.contains("Compared 5 PyPI package(s) with 1 "),
+        "{text}"
+    );
+    // No npm records were given, and the output has to say so.
+    assert!(text.contains("Not checked: 0 npm package(s)"), "{text}");
+}
+
+#[test]
+fn the_same_name_in_another_ecosystem_is_not_a_match() {
+    let f = Fixture::new("ecosystem");
+    f.file("osv/MAL-0000-2.json", PYPI_RECORD).file(
+        "code/app/node_modules/fake-worm/package.json",
+        r#"{"name":"fake-worm","version":"1.0.1"}"#,
+    );
+    let (code, text) = f.run(true);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn cached_packages_are_for_review_and_never_moved() {
+    let f = Fixture::new("caches");
+    let entry = r#"{"key":"make-fetch-happen:request-cache:https://registry.npmjs.org/@fake/worm/-/worm-1.0.1.tgz","integrity":"sha512-x"}"#;
+    f.file("osv/npm/MAL-0000-1.json", NPM_RECORD)
+        .file("osv/pypi/MAL-0000-2.json", PYPI_RECORD)
+        .file(
+            "home/.npm/_cacache/index-v5/aa/bb/cc",
+            &format!("\nhash\t{entry}"),
+        )
+        .file(
+            "home/.cache/pip/http-v2/a/b/c.body",
+            "PK\u{1}\u{2}\0fake_worm-1.0.1.dist-info/RECORDPK",
+        )
+        .file(
+            "home/.cache/uv/archive-v0/x/fake_worm-1.0.1.dist-info/METADATA",
+            "",
+        );
+    let (code, text) = f.run(true);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("0 known worm sign(s), 3 item"), "{text}");
+    assert!(text.contains("Find out if it was installed"), "{text}");
+    let out = Command::new(env!("CARGO_BIN_EXE_unworm"))
+        .args(["respond", "--home"])
+        .arg(f.0.join("home"))
+        .arg("--advisories")
+        .arg(f.0.join("osv"))
+        .output()
+        .unwrap();
+    let plan = String::from_utf8(out.stdout).unwrap();
+    assert!(plan.contains("No known worm signs"), "{plan}");
+    assert!(!plan.contains("mv "), "{plan}");
 }

@@ -1,11 +1,13 @@
 //! Read-only credential inventory and offline infection scan. The inventory looks
 //! at names and metadata only and never opens a credential file.
 
+pub mod ambient;
 pub mod apply;
 pub mod audit;
 mod audit_npm;
 pub mod check;
 mod lockfile;
+mod python;
 pub mod respond;
 pub mod verify;
 
