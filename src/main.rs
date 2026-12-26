@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use unworm::ambient;
 use unworm::apply;
 use unworm::audit::{self, Audit};
+use unworm::baseline::{self, Baseline, Changes};
 use unworm::check::{self, Ecosystem, Level};
 use unworm::clean;
 use unworm::verify::{self, State};
@@ -17,6 +18,7 @@ unworm: local-only incident kit for developer machines
 Usage:
   unworm inventory [--verify] [--home DIR] [--projects DIR]...
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
+  unworm baseline [--replace] [--home DIR] [--projects DIR]...
   unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm undo QUARANTINE_DIR
   unworm audit [--github] [--npm] --since YYYY-MM-DD
@@ -28,6 +30,9 @@ inventory  Lists where credentials are usually stored. Never opens those files.
            and npm), if your saved logins still work.
 check      Looks for signs of known credential-stealing worms. Shows file paths
            and reasons, never file contents.
+baseline   Saves a list of what starts by itself, while your machine is healthy.
+           After that, check also shows what is new or changed. The list has
+           paths and hashes, never file contents.
 respond    Runs the check, then prints a step-by-step plan in a safe order.
            With --apply it also does the evidence, stop and move-aside steps,
            asking before each one.
@@ -35,7 +40,8 @@ undo       Puts back the files that respond --apply moved aside.
 audit      Lists what was done in your name on GitHub or npm since that day.
            Sends read-only requests through your own gh and npm logins.
 
-Only respond --apply and undo change anything. Only audit and
+baseline only writes its own list, in ~/.unworm. Only respond --apply and undo
+change anything else. Only audit and
 inventory --verify use the network. Do not run those two on a machine that may be
 infected: a worm could have replaced gh or npm. Use a clean device.
 
@@ -64,6 +70,7 @@ struct Options {
     advisories: Option<PathBuf>,
     apply: bool,
     verify: bool,
+    replace: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
@@ -75,6 +82,7 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
     let mut advisories = None;
     let mut apply = false;
     let mut verify = false;
+    let mut replace = false;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
         if name == "--apply" && command == "respond" {
@@ -85,8 +93,12 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
             verify = true;
             continue;
         }
+        if name == "--replace" && command == "baseline" {
+            replace = true;
+            continue;
+        }
         let known = matches!(name.as_str(), "--home" | "--projects")
-            || (command != "inventory" && name == "--advisories");
+            || (matches!(command, "check" | "respond") && name == "--advisories");
         if !known {
             return Err(format!("unknown option {name:?}"));
         }
@@ -116,6 +128,7 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
         advisories,
         apply,
         verify,
+        replace,
     })
 }
 
@@ -129,6 +142,7 @@ fn main() -> ExitCode {
     let run: fn(&Options) -> ExitCode = match command.as_deref() {
         Some("inventory") => inventory,
         Some("check") => run_check,
+        Some("baseline") => run_baseline,
         Some("respond") => run_respond,
         Some("audit") => return run_audit(&args[1..]),
         Some("undo") if args.len() == 2 => return undo(PathBuf::from(&args[1])),
@@ -258,6 +272,100 @@ fn scan(options: &Options) -> check::Report {
     report
 }
 
+/// Add what changed since the saved list to the report. The text says how the
+/// comparison went.
+fn compare(options: &Options, report: &mut check::Report) -> String {
+    match Baseline::load(&options.home) {
+        Ok(Some(saved)) => {
+            let Changes {
+                findings,
+                not_compared,
+            } = saved.compare(&report.areas);
+            let mut text = format!(
+                "Compared what starts by itself with the list you saved {}: {} new or changed.",
+                saved.age(),
+                findings.len()
+            );
+            for area in not_compared {
+                text.push_str(&format!("\nNot compared, not in that list: {area:?}."));
+            }
+            report.findings.extend(findings);
+            text
+        }
+        Ok(None) => "Not checked: what is new on this machine. While it is healthy, run\n\
+                     unworm baseline to save a list to compare with."
+            .to_string(),
+        Err(e) => {
+            let place = baseline::file(&options.home).display().to_string();
+            report.errors.push((place, e.to_string()));
+            "Not checked: what is new on this machine.".to_string()
+        }
+    }
+}
+
+fn run_baseline(options: &Options) -> ExitCode {
+    let mut report = scan(options);
+    if report.findings.iter().any(|f| f.level == Level::Known) {
+        eprintln!(
+            "unworm: not saved, because this machine has signs of a known worm.\n\
+             Run unworm check to see them."
+        );
+        return ExitCode::from(3);
+    }
+    let review = report.findings.len();
+    let old = match Baseline::load(&options.home) {
+        Ok(old) => old,
+        // A damaged list can only be replaced, when asked.
+        Err(e) if options.replace => {
+            eprintln!("unworm: replacing the old list: {e}");
+            None
+        }
+        Err(e) => {
+            eprintln!("unworm: {e}. Use --replace to save a new one.");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(old) = &old {
+        let changes = old.compare(&report.areas).findings;
+        for f in &changes {
+            println!("{:?}\n            {}", f.place, f.reason);
+        }
+        println!("{} new or changed since your saved list.", changes.len());
+        if !options.replace {
+            println!(
+                "Nothing was saved. If you recognise all of it, run this again with --replace."
+            );
+            return ExitCode::from(if changes.is_empty() { 0 } else { 3 });
+        }
+    }
+    match baseline::save(&options.home, &report.areas, old) {
+        Ok(count) => println!(
+            "Saved a list of {count} thing(s) that start by themselves or can make others start:\n\
+             {:?}\n\
+             From now on, unworm check shows what is new or changed.",
+            baseline::file(&options.home)
+        ),
+        Err(e) => {
+            let place = baseline::file(&options.home).display().to_string();
+            report.errors.push((place, format!("not saved: {e}")));
+        }
+    }
+    if review > 0 {
+        println!(
+            "unworm check has {review} item(s) to review. Look at them now: if a worm is\n\
+             already here, it is in the list too."
+        );
+    }
+    for (place, why) in &report.errors {
+        eprintln!("could not check {place:?}: {why}");
+    }
+    if report.errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn run_audit(args: &[OsString]) -> ExitCode {
     let (mut github, mut npm, mut since) = (false, false, None);
     let mut args = args.iter().map(|a| a.to_string_lossy());
@@ -358,7 +466,8 @@ fn finish(result: io::Result<()>, problems: usize) -> ExitCode {
 }
 
 fn run_respond(options: &Options) -> ExitCode {
-    let report = scan(options);
+    let mut report = scan(options);
+    let compared = compare(options, &mut report);
     let mut inventory = unworm::Report::default();
     unworm::scan_home(&options.home, &mut inventory);
     for dir in &options.projects {
@@ -371,6 +480,10 @@ fn run_respond(options: &Options) -> ExitCode {
         kinds.push("environment variables (names: unworm inventory)");
     }
     print!("{}", unworm::respond::plan(&report.findings, &kinds));
+    println!("\n{compared}");
+    if report.findings.iter().any(|f| f.level == Level::Review) {
+        println!("This plan leaves out items to review. Run unworm check to see them.");
+    }
     for (place, why) in &report.errors {
         eprintln!("could not check {place:?}: {why}");
     }
@@ -396,7 +509,8 @@ fn run_respond(options: &Options) -> ExitCode {
 }
 
 fn run_check(options: &Options) -> ExitCode {
-    let report = scan(options);
+    let mut report = scan(options);
+    let compared = compare(options, &mut report);
 
     // Debug formatting escapes control characters in names.
     for f in &report.findings {
@@ -423,6 +537,7 @@ fn run_check(options: &Options) -> ExitCode {
     } else {
         println!("This is not proof that the machine is clean.");
     }
+    println!("{compared}");
     if options.projects.is_empty() {
         println!("Not checked: projects. Add --projects DIR.");
     }

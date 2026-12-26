@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::baseline::{self, Area};
 use crate::lockfile::{self, Package};
 use crate::{clean, python, system};
 
@@ -44,6 +45,8 @@ pub struct Report {
     pub errors: Vec<(String, String)>,
     /// Packages seen, by ecosystem.
     pub packages_seen: HashMap<Ecosystem, usize>,
+    /// What starts by itself, for each area that was scanned.
+    pub areas: Vec<Area>,
     advisories: HashMap<(Ecosystem, String), Vec<Advisory>>,
 }
 
@@ -182,6 +185,20 @@ const AUTOSTART_DIRS: &[&str] = &[
     ".config/autostart",
 ];
 
+/// The same for the whole machine. A worm needs administrator rights to add one.
+const SYSTEM_AUTOSTART_DIRS: &[&str] = &[
+    "/Library/LaunchAgents",
+    "/Library/LaunchDaemons",
+    "/etc/systemd/system",
+    "/etc/xdg/autostart",
+    "/etc/cron.d",
+    "/etc/profile.d",
+];
+
+/// Files that can make other programs run something, or let someone in. They are
+/// only compared with the saved list.
+const COMPARED_FILES: &[&str] = &[".gitconfig", ".config/git/config", ".ssh/authorized_keys"];
+
 /// Settings files of coding tools with commands that run on their own.
 const HOOK_SETTINGS: &[(&str, &str)] = &[
     (".claude/settings.json", "Claude Code"),
@@ -214,7 +231,7 @@ const MAX_DEPTH: usize = 40;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
 /// Read a regular file, following links. `None` if it does not exist.
-fn read(path: &Path) -> io::Result<Option<String>> {
+pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -375,7 +392,30 @@ impl Report {
         }
     }
 
+    /// Remember something that starts by itself, for the saved list.
+    fn note(&mut self, path: &Path, text: Option<&str>) {
+        // Packages bring their own settings, which nothing starts.
+        if in_node_modules(path) {
+            return;
+        }
+        if let Some(area) = self.areas.last_mut() {
+            area.note(path, text.map(baseline::hash));
+        }
+    }
+
+    /// Scan a script that starts by itself, and note it for the saved list.
+    fn scan_autostart_file(&mut self, path: &Path) {
+        let text = self.read(path);
+        if let Some(text) = &text {
+            self.scan_script(&path.display().to_string(), text);
+        }
+        if text.is_some() || fs::symlink_metadata(path).is_ok() {
+            self.note(path, text.as_deref());
+        }
+    }
+
     pub fn scan_home(&mut self, home: &Path) {
+        self.areas.push(Area::new("home folder", home));
         for (rel, reason) in HOME_ARTEFACTS {
             let path = home.join(rel);
             match fs::symlink_metadata(&path) {
@@ -391,12 +431,18 @@ impl Report {
             }
         }
         for rel in SHELL_FILES {
-            self.scan_script_file(&home.join(rel));
+            self.scan_autostart_file(&home.join(rel));
+        }
+        for rel in COMPARED_FILES {
+            let path = home.join(rel);
+            if let Some(text) = self.read(&path) {
+                self.note(&path, Some(&text));
+            }
         }
         for rel in AUTOSTART_DIRS {
             for path in self.list(&home.join(rel)) {
                 if !path.is_dir() {
-                    self.scan_script_file(&path);
+                    self.scan_autostart_file(&path);
                 }
             }
         }
@@ -603,10 +649,20 @@ impl Report {
             self.error("system state", "not supported on Windows");
             return;
         }
+        self.areas.push(Area::new("system", Path::new("/")));
+        for dir in SYSTEM_AUTOSTART_DIRS {
+            for path in self.list(Path::new(dir)) {
+                if !path.is_dir() {
+                    self.scan_autostart_file(&path);
+                }
+            }
+        }
         match system("crontab").arg("-l").output() {
             // A failure normally means "no crontab for this user".
             Ok(out) if out.status.success() => {
-                self.scan_script("crontab", &String::from_utf8_lossy(&out.stdout));
+                let text = String::from_utf8_lossy(&out.stdout);
+                self.scan_script("crontab", &text);
+                self.note(Path::new(baseline::CRONTAB), Some(&text));
             }
             // The second wording is BusyBox's, used by Alpine Linux.
             Ok(out)
@@ -669,6 +725,9 @@ impl Report {
     }
 
     pub fn scan_projects(&mut self, root: &Path) {
+        // The full path, so that the same folder is recognised next time.
+        let name = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        self.areas.push(Area::new(name.display().to_string(), root));
         self.walk(root, 0);
     }
 
@@ -731,7 +790,7 @@ impl Report {
     fn scan_git_hooks(&mut self, dir: &Path) {
         for path in self.list(dir) {
             if path.extension().map_or(true, |e| e != "sample") && !path.is_dir() {
-                self.scan_script_file(&path);
+                self.scan_autostart_file(&path);
             }
         }
     }
@@ -744,6 +803,10 @@ impl Report {
         let Ok(settings) = serde_json::from_str::<Value>(&text) else {
             return self.error(place, "not valid JSON");
         };
+        if settings["hooks"].as_object().is_some_and(|h| !h.is_empty()) {
+            // Only the hooks, because other settings change often.
+            self.note(path, Some(&settings["hooks"].to_string()));
+        }
         for (event, groups) in settings["hooks"].as_object().into_iter().flatten() {
             let hooks = groups.as_array().into_iter().flatten();
             for hook in hooks.flat_map(|g| g["hooks"].as_array().into_iter().flatten()) {
@@ -774,6 +837,7 @@ impl Report {
         let place = path.display().to_string();
         self.scan_script(&place, &text);
         if text.contains("\"folderOpen\"") {
+            self.note(path, Some(&text));
             let reason = "runs a command when VS Code opens this folder";
             self.add(Level::Review, place, reason);
         }

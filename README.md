@@ -111,9 +111,36 @@ it, packages are not compared with any list. It covers:
   places. A bad package that is only in a cache is listed for review, because it
   was downloaded but may never have been installed.
 
+After `unworm baseline`, it also shows what is new or changed since then.
+
 Worms change their file names. Finding nothing is not proof that a machine is
 clean. Source archives in the pip cache and binary `bun.lockb` files are not
 checked.
+
+## `unworm baseline`
+
+A new worm has names that nobody knows yet, but it usually makes itself start
+again. Run this while your machine is healthy:
+
+```
+unworm baseline --projects ~/code      # save the list
+unworm check --projects ~/code         # later: also shows what is new or changed
+unworm baseline --projects ~/code --replace   # accept the changes
+```
+
+It saves a list of what starts by itself: shell files, LaunchAgents and
+LaunchDaemons, systemd units, your crontab, git hooks, and commands in Claude Code,
+Gemini CLI and VS Code settings. It also covers your Git settings and SSH
+`authorized_keys`. The list is `~/.unworm/baseline.json`. It has paths and SHA-256
+hashes, never file contents, and only you can open it.
+
+Something new is not always bad: installing an app can add a LaunchAgent. `respond`
+never acts on these items. It cannot notice:
+
+- a worm that was already there when you saved the list
+- a worm that steals and leaves, without making itself start again
+- a program that was swapped while the file that starts it stayed the same
+- a worm that also changes your saved list, so keep a copy somewhere else
 
 ## `unworm respond`
 
@@ -163,7 +190,7 @@ Network isolation, `--verify` for more providers, and `audit` for AWS.
 Unworm has no telemetry, accounts or server. Nothing it finds is sent to its
 authors or anyone else.
 
-- `inventory`, `check`, `respond` and `undo` make no network calls.
+- `inventory`, `check`, `baseline`, `respond` and `undo` make no network calls.
 - `inventory --verify` and `audit` run your own `gh` and `npm` commands, which
   contact github.com and npmjs.com with the logins you already have.
 - `respond --apply` saves copies of the worm's files, and of files it changed, in
