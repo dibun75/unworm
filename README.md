@@ -27,8 +27,7 @@ disconnected and copy the `unworm` program over from a clean one.
 |---|---|
 | macOS on Apple silicon | Tested, except stopping a real LaunchAgent |
 | macOS on Intel | Only started, under Rosetta |
-| Linux on ARM (Alpine, Debian 13) | Tested in virtual machines, including stopping systemd services |
-| Linux on Intel | Built, **not tested** |
+| Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
 | Windows | Not supported |
 
 This is an early version, tested only against harmless imitations of the worms.
