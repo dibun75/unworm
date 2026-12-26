@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use unworm::apply;
+use unworm::audit::{self, Audit};
 use unworm::check::{self, Level};
 
 const USAGE: &str = "\
@@ -15,6 +16,7 @@ Usage:
   unworm check [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm respond [--apply] [--home DIR] [--projects DIR]... [--advisories DIR]
   unworm undo QUARANTINE_DIR
+  unworm audit --github --since YYYY-MM-DD
 
 inventory  Lists where credentials are usually stored. Never opens those files.
 check      Looks for signs of known credential-stealing worms. Shows file paths
@@ -23,8 +25,11 @@ respond    Runs the check, then prints a step-by-step plan in a safe order.
            With --apply it also does the evidence, stop and move-aside steps,
            asking before each one.
 undo       Puts back the files that respond --apply moved aside.
+audit      Lists what was done in your name on GitHub since that day. Sends
+           read-only requests to github.com through your GitHub CLI (gh) login.
 
-Only respond --apply and undo change anything. No command makes network calls.
+Only respond --apply and undo change anything. Only audit uses the
+network.
 
 Options:
   --home DIR        Check this home folder instead of yours
@@ -106,6 +111,21 @@ fn main() -> ExitCode {
         Some("inventory") => inventory,
         Some("check") => run_check,
         Some("respond") => run_respond,
+        Some("audit") => {
+            let words: Vec<String> = args[1..]
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            return match words[..] {
+                ["--github", "--since", day] | ["--since", day, "--github"]
+                    if audit::is_date(day) =>
+                {
+                    run_audit(day)
+                }
+                _ => fail("audit needs --github and --since YYYY-MM-DD"),
+            };
+        }
         Some("undo") if args.len() == 2 => return undo(PathBuf::from(&args[1])),
         Some("undo") => return fail("undo needs one quarantine folder"),
         Some("-V" | "--version") => {
@@ -164,6 +184,48 @@ fn scan(options: &Options) -> check::Report {
         report.scan_projects(dir);
     }
     report
+}
+
+fn run_audit(since: &str) -> ExitCode {
+    let audit = match Audit::github(since) {
+        Ok(audit) => audit,
+        Err(e) => {
+            eprintln!("unworm: cannot ask GitHub: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "GitHub activity of {} since {since}, times in UTC\n",
+        audit.login
+    );
+    for entry in &audit.entries {
+        let label = match entry.level {
+            Level::Known => "KNOWN SIGN",
+            Level::Review => "",
+        };
+        // Names come from GitHub, so control characters are removed.
+        let text: String = entry.text.chars().filter(|c| !c.is_control()).collect();
+        println!("{:<20} {label:<10} {text}", entry.time);
+    }
+    println!(
+        "\n{} item(s). Look for anything you did not do yourself.\n\
+         Also check these pages yourself:\n  \
+         https://github.com/settings/security-log\n  \
+         https://github.com/settings/applications\n  \
+         https://github.com/settings/keys\n  \
+         https://github.com/settings/tokens",
+        audit.entries.len()
+    );
+    for (what, why) in &audit.errors {
+        eprintln!("not fully checked: {what}: {why}");
+    }
+    if audit.entries.iter().any(|e| e.level == Level::Known) {
+        ExitCode::from(3)
+    } else if !audit.errors.is_empty() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn undo(dir: PathBuf) -> ExitCode {

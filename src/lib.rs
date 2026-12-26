@@ -2,6 +2,7 @@
 //! at names and metadata only and never opens a credential file.
 
 pub mod apply;
+pub mod audit;
 pub mod check;
 mod lockfile;
 pub mod respond;

@@ -64,10 +64,27 @@ You disconnect the network, edit shared files such as `.zshrc` and rotate
 credentials yourself. `unworm undo FOLDER` puts quarantined files back. It does
 not restart services or processes.
 
+## `unworm audit`
+
+```
+unworm audit --github --since 2026-12-01
+```
+
+Lists what was done in your name on GitHub since that day: new repositories,
+keys, collaborators, releases, webhooks and runners, pushes, and changes to
+workflows. You decide what you recognise.
+
+This is the only command that uses the network. It sends read-only requests to
+github.com through the [GitHub CLI](https://cli.github.com), using the login you
+already have there. Unworm never reads the token. GitHub keeps only recent
+activity, and the command says so when the list may be incomplete.
+
+During an incident, run it from a clean device.
+
 ## Planned
 
 Network isolation, checking tokens with their
-providers, and `audit`.
+providers, and `audit` for npm and AWS.
 
 ## Licence
 
