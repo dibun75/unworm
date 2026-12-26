@@ -15,6 +15,7 @@ stolen token stops working. Disconnect the machine, then run `unworm respond`.
 cargo install unworm             # with Rust
 npm install -g @dibun/unworm     # with Node.js
 pipx install unworm              # with Python
+brew install dibun75/unworm/unworm   # with Homebrew
 ```
 
 Install it before you need it. If you think a machine is infected, keep it

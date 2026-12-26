@@ -1,8 +1,8 @@
 class Unworm < Formula
   desc "Local-only incident kit for machines hit by credential-stealing worms"
-  homepage "https://crates.io/crates/unworm"
-  url "https://static.crates.io/crates/unworm/unworm-0.0.1.crate"
-  sha256 "3bcf950662f4f0d46be96c21440c41337eb3d99b167ac89ff2f90d917d9feaed"
+  homepage "https://github.com/dibun75/unworm"
+  url "https://static.crates.io/crates/unworm/unworm-0.1.0.crate"
+  sha256 "244a68731e5e6b76e9feb80f7153c9c63f7d10789bcf9999d331fe0c074fc648"
   license "Apache-2.0"
 
   depends_on "rust" => :build
