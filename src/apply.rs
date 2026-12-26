@@ -37,6 +37,17 @@ fn stamp() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// A folder name that is not taken, also when run twice within a second.
+fn unused(home: &Path, kind: &str, stamp: u64) -> PathBuf {
+    let mut dir = home.join(format!("unworm-{kind}-{stamp}"));
+    let mut number = 2;
+    while fs::symlink_metadata(&dir).is_ok() {
+        dir = home.join(format!("unworm-{kind}-{stamp}-{number}"));
+        number += 1;
+    }
+    dir
+}
+
 /// Copy a file or folder without following links, noting a hash for each file.
 fn copy(from: &Path, to: &Path, name: &str, sums: &mut String) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
@@ -128,7 +139,7 @@ impl<R: BufRead, W: Write> Session<R, W> {
             }
         }
         if !evidence.is_empty() {
-            let dir = home.join(format!("unworm-evidence-{stamp}"));
+            let dir = unused(home, "evidence", stamp);
             for place in &evidence {
                 writeln!(self.output, "  {place:?}")?;
             }
@@ -174,7 +185,7 @@ impl<R: BufRead, W: Write> Session<R, W> {
             }
         }
 
-        let dir = home.join(format!("unworm-quarantine-{stamp}"));
+        let dir = unused(home, "quarantine", stamp);
         let mut moved: Vec<Value> = Vec::new();
         for path in &steps.quarantine {
             if self.ask(&format!("Move {path:?} aside?"))? {

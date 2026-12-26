@@ -95,6 +95,17 @@ During an incident, run it from a clean device.
 
 Network isolation, `--verify` for more providers, and `audit` for AWS.
 
+## Trying it safely
+
+From a source checkout, this plants harmless worm traces in a new folder and
+refuses to touch an existing one:
+
+```
+cargo run --example fake_worm -- target/demo
+```
+
+`examples/demo.sh` runs a short demo on them.
+
 ## Licence
 
 Apache-2.0

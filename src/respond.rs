@@ -106,9 +106,12 @@ pub(crate) fn steps(findings: &[Finding]) -> Steps {
                 Some(line) => format!("Run `crontab -e` and delete line {line}"),
                 None => format!("Remove the entry in {place:?}"),
             }),
-            Action::Package(place) => steps.by_hand.push(format!(
-                "Remove the bad package, then delete node_modules: {place:?}"
-            )),
+            Action::Package(place) => {
+                let item = format!("Remove the bad package, then delete node_modules: {place:?}");
+                if !steps.by_hand.contains(&item) {
+                    steps.by_hand.push(item);
+                }
+            }
         }
     }
     steps
@@ -146,12 +149,13 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
          2. SAVE EVIDENCE\n   Copy these to an external drive. Do not open or run them. They may contain\n   \
          secrets, so keep the copy private.\n",
     );
-    let files: Vec<&&Finding> = known
-        .iter()
-        .filter(|f| !f.place.starts_with("process "))
-        .collect();
-    for finding in &files {
-        out.push_str(&format!("   - {:?}\n", finding.place));
+    let mut files: Vec<&str> = Vec::new();
+    for finding in &known {
+        let file = file_of(&finding.place);
+        if !file.starts_with("process ") && !files.contains(&file) {
+            files.push(file);
+            out.push_str(&format!("   - {file:?}\n"));
+        }
     }
     if files.is_empty() {
         out.push_str("   - nothing found to copy\n");
