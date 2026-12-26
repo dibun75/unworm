@@ -35,6 +35,14 @@ fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// The file of a place such as `/h/.zshrc:3`.
+pub(crate) fn file_of(place: &str) -> &str {
+    match place.rsplit_once(':') {
+        Some((file, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => file,
+        _ => place,
+    }
+}
+
 enum Action {
     Kill(String),
     Unload(String),
@@ -54,8 +62,13 @@ fn action(finding: &Finding) -> Action {
         .rsplit_once(':')
         .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     let service = place.contains("/LaunchAgents/") || place.contains("/systemd/user/");
-    if service && !has_line {
-        Action::Unload(place)
+    if service {
+        // A service that runs a worm is stopped and moved as a whole file.
+        let file = match place.rsplit_once(':') {
+            Some((file, _)) if has_line => file.to_string(),
+            _ => place,
+        };
+        Action::Unload(file)
     } else if place.contains("/node_modules/") || is_lockfile(&name) || name == "package.json" {
         Action::Package(place)
     } else if has_line || name.starts_with("settings.") || name == "tasks.json" {
@@ -83,6 +96,7 @@ pub(crate) fn steps(findings: &[Finding]) -> Steps {
     for finding in findings.iter().filter(|f| f.level == Level::Known) {
         match action(finding) {
             Action::Kill(pid) => steps.kill.push(pid),
+            Action::Unload(path) if steps.unload.contains(&path) => {}
             Action::Unload(path) => {
                 steps.unload.push(path.clone());
                 steps.quarantine.push(path);
@@ -256,6 +270,15 @@ mod tests {
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{text}");
         assert!(text.contains(r"mv '/h/.config/it'\''s/x'"), "{text}");
         assert!(!text.contains("mv '/h/.zshrc") && !text.contains("mv '/c/app"));
+    }
+
+    #[test]
+    fn a_service_file_is_handled_once_as_a_whole() {
+        let path = "/h/.config/systemd/user/other.service";
+        let steps = steps(&[known(path), known(&format!("{path}:2"))]);
+        assert_eq!(steps.unload, [path]);
+        assert_eq!(steps.quarantine, [path]);
+        assert!(steps.autostart.is_empty());
     }
 
     #[test]

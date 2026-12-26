@@ -89,6 +89,9 @@ fn stops_when_an_autostart_entry_is_still_there() {
     fs::write(home.join(".zshrc"), "gh-token-monitor &\n").unwrap();
     let (_, text) = apply(&home, "y\nn\ny\ny\n");
     assert!(text.contains("can restart the worm"), "{text}");
+    let evidence = folder(&home, "unworm-evidence-").unwrap();
+    let sources = fs::read_to_string(evidence.join("SOURCES")).unwrap();
+    assert!(sources.contains(".zshrc\""), "{sources}");
     assert!(home.join(PLIST).exists() && home.join(MONITOR).exists());
 }
 

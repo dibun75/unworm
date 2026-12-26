@@ -315,6 +315,8 @@ impl Report {
                     .iter()
                     .any(|text| String::from_utf8_lossy(&out.stderr).contains(text)) => {}
             Ok(_) => self.error("crontab", "crontab -l failed"),
+            // Not installed, so there is no crontab to check.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => self.error("crontab", e),
         }
         match processes() {

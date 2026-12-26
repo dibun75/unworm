@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::check::{is_worm_process, Finding, Level};
-use crate::respond::{steps, systemd_unit, unload_text};
+use crate::respond::{file_of, steps, systemd_unit, unload_text};
 
 const MANIFEST: &str = "manifest.json";
 
@@ -120,12 +120,13 @@ impl<R: BufRead, W: Write> Session<R, W> {
         }
 
         let stamp = stamp();
-        let evidence: Vec<&str> = findings
-            .iter()
-            .filter(|f| f.level == Level::Known)
-            .map(|f| f.place.as_str())
-            .filter(|place| fs::symlink_metadata(place).is_ok())
-            .collect();
+        let mut evidence: Vec<&str> = Vec::new();
+        for finding in findings.iter().filter(|f| f.level == Level::Known) {
+            let file = file_of(&finding.place);
+            if !evidence.contains(&file) && fs::symlink_metadata(file).is_ok() {
+                evidence.push(file);
+            }
+        }
         if !evidence.is_empty() {
             let dir = home.join(format!("unworm-evidence-{stamp}"));
             for place in &evidence {
