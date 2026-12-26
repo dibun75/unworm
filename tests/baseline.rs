@@ -66,12 +66,16 @@ fn an_unknown_worm_shows_up_as_new() {
         "code/app/.claude/settings.json",
         r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node .x.js"}]}]}}"#,
     );
+    f.file(
+        "home/.config/systemd/user/app.service.d/x.conf",
+        "[Service]\nExecStartPost=node .x.js\n",
+    );
     let (code, text) = f.run(&["check"], true);
     assert_eq!(code, Some(3), "{text}");
-    assert!(text.contains(": 5 new or changed"), "{text}");
+    assert!(text.contains(": 6 new or changed"), "{text}");
     assert!(text.contains("com.apple.helper.plist") && text.contains("is new since"));
     assert!(text.contains(".zshrc\"\n            starts by itself and changed"));
-    assert!(text.contains("0 known worm sign(s), 5 item(s) to review"));
+    assert!(text.contains("0 known worm sign(s), 6 item(s) to review"));
     assert!(!text.contains("com.example.app") && !text.contains("FAKE-SECRET-VALUE"));
 
     // Only shown for review, so respond never acts on them.

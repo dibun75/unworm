@@ -414,6 +414,22 @@ impl Report {
         }
     }
 
+    /// Files in a folder and one level below it. systemd also starts what is in
+    /// folders such as `default.target.wants` and `name.service.d`.
+    fn scan_autostart_dir(&mut self, dir: &Path) {
+        for path in self.list(dir) {
+            if !path.is_dir() {
+                self.scan_autostart_file(&path);
+            } else if !path.is_symlink() {
+                for path in self.list(&path) {
+                    if !path.is_dir() {
+                        self.scan_autostart_file(&path);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn scan_home(&mut self, home: &Path) {
         self.areas.push(Area::new("home folder", home));
         for (rel, reason) in HOME_ARTEFACTS {
@@ -440,11 +456,7 @@ impl Report {
             }
         }
         for rel in AUTOSTART_DIRS {
-            for path in self.list(&home.join(rel)) {
-                if !path.is_dir() {
-                    self.scan_autostart_file(&path);
-                }
-            }
+            self.scan_autostart_dir(&home.join(rel));
         }
         for (file, tool) in HOOK_SETTINGS {
             self.scan_hooks(&home.join(file), tool, false);
@@ -651,11 +663,7 @@ impl Report {
         }
         self.areas.push(Area::new("system", Path::new("/")));
         for dir in SYSTEM_AUTOSTART_DIRS {
-            for path in self.list(Path::new(dir)) {
-                if !path.is_dir() {
-                    self.scan_autostart_file(&path);
-                }
-            }
+            self.scan_autostart_dir(Path::new(dir));
         }
         match system("crontab").arg("-l").output() {
             // A failure normally means "no crontab for this user".
