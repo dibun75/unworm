@@ -97,7 +97,7 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
     }
 
     let (mut unload, mut kill, mut quarantine) = (Vec::new(), Vec::new(), Vec::new());
-    let mut by_hand = Vec::new();
+    let (mut autostart, mut by_hand) = (Vec::new(), Vec::new());
     for finding in &known {
         match action(finding) {
             Action::Kill(pid) => kill.push(format!("kill {pid}")),
@@ -114,13 +114,21 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
                 quarantine.push(path);
             }
             Action::Quarantine(path) => quarantine.push(path),
-            Action::Edit(place) => by_hand.push(format!("Remove the entry in {place:?}")),
+            Action::Edit(place) => autostart.push(match place.strip_prefix("crontab:") {
+                Some(line) => format!("Run `crontab -e` and delete line {line}"),
+                None => format!("Remove the entry in {place:?}"),
+            }),
             Action::Package(place) => by_hand.push(format!(
                 "Remove the bad package, then delete node_modules: {place:?}"
             )),
         }
     }
-    out.push_str("\n3. REMOVE THE WORM\n   Stop services first, so that nothing restarts.\n");
+    out.push_str(
+        "\n3. REMOVE THE WORM\n   Turn off what starts it first, so that nothing restarts.\n",
+    );
+    for item in &autostart {
+        out.push_str(&format!("   - {item}\n"));
+    }
     for command in unload.iter().chain(&kill) {
         out.push_str(&format!("     {command}\n"));
     }
@@ -195,6 +203,7 @@ mod tests {
             known("/h/Library/LaunchAgents/com.user.gh-token-monitor.plist"),
             known("/h/.config/it's/x"),
             known("/h/.zshrc:3"),
+            known("crontab:2"),
             known("/c/app/package-lock.json"),
         ];
         let text = plan(&findings, &["AWS", "npm", "Vault"]);
@@ -202,6 +211,7 @@ mod tests {
             "1. ISOLATE",
             "2. SAVE EVIDENCE",
             "3. REMOVE",
+            "delete line 2",
             "launchctl bootout",
             "kill 42",
             "mv '/h/Library",

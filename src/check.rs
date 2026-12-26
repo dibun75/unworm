@@ -144,6 +144,37 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// One `pid command` line per running process.
+#[cfg(target_os = "linux")]
+fn processes() -> io::Result<String> {
+    // Read /proc, because `ps` options differ between distributions.
+    let mut listing = String::new();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let pid = entry.file_name().to_string_lossy().into_owned();
+        if !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        // A process can end between listing it and reading it.
+        if let Ok(command) = fs::read(entry.path().join("cmdline")) {
+            let command = String::from_utf8_lossy(&command).replace(['\0', '\n'], " ");
+            listing.push_str(&format!("{pid} {command}\n"));
+        }
+    }
+    Ok(listing)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn processes() -> io::Result<String> {
+    let out = Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()?;
+    if !out.status.success() {
+        return Err(io::Error::other("ps failed"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// Why a line of a script or service looks wrong, if it does.
 fn suspicious(line: &str) -> Option<(Level, String)> {
     if let Some(name) = KNOWN_NAMES.iter().find(|name| line.contains(**name)) {
@@ -270,15 +301,16 @@ impl Report {
             Ok(out) if out.status.success() => {
                 self.scan_script("crontab", &String::from_utf8_lossy(&out.stdout));
             }
-            Ok(out) if String::from_utf8_lossy(&out.stderr).contains("no crontab") => {}
+            // The second wording is BusyBox's, used by Alpine Linux.
+            Ok(out)
+                if ["no crontab", "No such file"]
+                    .iter()
+                    .any(|text| String::from_utf8_lossy(&out.stderr).contains(text)) => {}
             Ok(_) => self.error("crontab", "crontab -l failed"),
             Err(e) => self.error("crontab", e),
         }
-        match Command::new("ps").args(["-axo", "pid=,command="]).output() {
-            Ok(out) if out.status.success() => {
-                self.scan_processes(&String::from_utf8_lossy(&out.stdout));
-            }
-            Ok(_) => self.error("running processes", "ps failed"),
+        match processes() {
+            Ok(listing) => self.scan_processes(&listing),
             Err(e) => self.error("running processes", e),
         }
         if cfg!(target_os = "linux") {
@@ -537,6 +569,13 @@ mod tests {
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.findings[0].place, "process 42");
         assert!(!format!("{:?}", report.findings).contains("TOKEN-VALUE"));
+    }
+
+    #[test]
+    fn lists_running_processes() {
+        let listing = processes().unwrap();
+        let own = format!("{} ", std::process::id());
+        assert!(listing.lines().any(|l| l.trim_start().starts_with(&own)));
     }
 
     #[test]
