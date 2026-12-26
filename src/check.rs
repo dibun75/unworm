@@ -93,7 +93,31 @@ const HOME_ARTEFACTS: &[(&str, &str)] = &[
         ".config/systemd/user/kitty-monitor.service",
         "Mini Shai-Hulud background service",
     ),
+    (".config/.miasma", "Miasma's own folder"),
+    (
+        ".config/systemd/user/miasma-monitor.service",
+        "Miasma background service",
+    ),
+    (
+        "Library/LaunchAgents/com.user.update-monitor.plist",
+        "Miasma background service, runs commands from its makers",
+    ),
+    (".local/share/NodeJS/sync.js", "Miasma payload"),
+    (
+        "Library/Application Support/NodeJS/sync.js",
+        "Miasma payload",
+    ),
+    (".config/node/sync.js", "Miasma payload"),
 ];
+
+/// Names that Miasma uses but that could also belong to something else.
+const HOME_LOOKALIKES: &[&str] = &[
+    ".config/index.js",
+    ".config/systemd/user/update-monitor.service",
+    ".local/share/updater/update.py",
+];
+const PROJECT_LOOKALIKES: &[&str] = &[".github/setup.js", ".claude/index.js"];
+const LOOKALIKE: &str = "has the name of a file that Miasma creates";
 const TOKEN_MONITOR: &str = "Mini Shai-Hulud token monitor, runs a payload if a token is revoked";
 
 /// Files the worms create in projects and packages, matched on the path's end.
@@ -111,6 +135,14 @@ const PROJECT_ARTEFACTS: &[(&str, &str)] = &[
     ),
     (".vscode/setup.mjs", "ChainDrop loader, started by VS Code"),
     (
+        ".claude/math_init.js",
+        "ChainDrop payload, started from an editor",
+    ),
+    (
+        "INJECT_PTH.pth",
+        "Miasma loader, runs whenever Python starts",
+    ),
+    (
         ".github/workflows/shai-hulud-workflow.yml",
         "Shai-Hulud workflow",
     ),
@@ -125,6 +157,10 @@ const KNOWN_NAMES: &[&str] = &[
     ".claude/router_runtime.js",
     ".claude/setup.mjs",
     ".vscode/setup.mjs",
+    "miasma-monitor",
+    ".local/share/updater/update.py",
+    ".github/setup.js",
+    ".claude/math_init.js",
 ];
 
 const SHELL_FILES: &[&str] = &[
@@ -144,6 +180,13 @@ const AUTOSTART_DIRS: &[&str] = &[
     "Library/LaunchAgents",
     ".config/systemd/user",
     ".config/autostart",
+];
+
+/// Settings files of coding tools with commands that run on their own.
+const HOOK_SETTINGS: &[(&str, &str)] = &[
+    (".claude/settings.json", "Claude Code"),
+    (".claude/settings.local.json", "Claude Code"),
+    (".gemini/settings.json", "Gemini CLI"),
 ];
 
 const GLOBAL_PACKAGES: &[&str] = &[
@@ -206,7 +249,8 @@ pub(crate) fn is_worm_process(pid: &str) -> io::Result<bool> {
     let mut report = Report::default();
     report.scan_processes(&processes()?);
     let place = format!("process {pid}");
-    Ok(report.findings.iter().any(|f| f.place == place))
+    let known = report.findings.iter().filter(|f| f.level == Level::Known);
+    Ok(known.into_iter().any(|f| f.place == place))
 }
 
 /// One `pid command` line per running process.
@@ -340,6 +384,12 @@ impl Report {
                 Err(e) => self.error(path.display(), e),
             }
         }
+        for rel in HOME_LOOKALIKES {
+            let path = home.join(rel);
+            if path.is_file() {
+                self.add(Level::Review, path.display(), LOOKALIKE);
+            }
+        }
         for rel in SHELL_FILES {
             self.scan_script_file(&home.join(rel));
         }
@@ -350,7 +400,9 @@ impl Report {
                 }
             }
         }
-        self.scan_claude_settings(&home.join(".claude/settings.json"), false);
+        for (file, tool) in HOOK_SETTINGS {
+            self.scan_hooks(&home.join(file), tool, false);
+        }
         for rel in GLOBAL_PACKAGES {
             self.walk(&home.join(rel), 0);
         }
@@ -596,12 +648,22 @@ impl Report {
             let Some((pid, command)) = line.trim_start().split_once(' ') else {
                 continue;
             };
-            if let Some(name) = KNOWN_NAMES.iter().find(|name| command.contains(**name)) {
-                self.add(
-                    Level::Known,
-                    format!("process {pid}"),
-                    format!("running {name}, used by a worm"),
-                );
+            for name in KNOWN_NAMES {
+                let Some((before, _)) = command.split_once(name) else {
+                    continue;
+                };
+                // The text of `sh -c` can mention a name without running it. If it
+                // does run it, that is a process of its own.
+                let (level, reason) = if before.contains(" -c ") {
+                    (
+                        Level::Review,
+                        format!("a shell command that mentions {name}"),
+                    )
+                } else {
+                    (Level::Known, format!("running {name}, used by a worm"))
+                };
+                self.add(level, format!("process {pid}"), reason);
+                break;
             }
         }
     }
@@ -644,10 +706,16 @@ impl Report {
             if !meta.is_file() {
                 continue;
             }
-            if path.ends_with(".claude/settings.json")
-                || path.ends_with(".claude/settings.local.json")
-            {
-                self.scan_claude_settings(&path, true);
+            if PROJECT_LOOKALIKES.iter().any(|end| path.ends_with(end)) {
+                self.add(Level::Review, path.display(), LOOKALIKE);
+            }
+            let hooks = HOOK_SETTINGS.iter().find(|(end, _)| path.ends_with(end));
+            if let Some((_, tool)) = hooks {
+                self.scan_hooks(&path, tool, true);
+            } else if name.ends_with(".mdc") {
+                self.scan_script_file(&path);
+            } else if name == "binding.gyp" {
+                self.scan_binding(&path);
             } else if path.ends_with(".vscode/tasks.json") {
                 self.scan_vscode_tasks(&path);
             } else if lockfile::is_lockfile(&name) {
@@ -670,7 +738,7 @@ impl Report {
 
     /// Hooks in a project run code just because the project was opened, so a
     /// session-start hook there is always worth a look.
-    fn scan_claude_settings(&mut self, path: &Path, in_project: bool) {
+    fn scan_hooks(&mut self, path: &Path, tool: &str, in_project: bool) {
         let Some(text) = self.read(path) else { return };
         let place = path.display().to_string();
         let Ok(settings) = serde_json::from_str::<Value>(&text) else {
@@ -683,10 +751,20 @@ impl Report {
                 if let Some((level, reason)) = suspicious(command) {
                     self.add(level, &place, format!("{event} hook {reason}"));
                 } else if in_project && event == "SessionStart" {
-                    let reason = "runs a command when Claude Code opens this project";
+                    let reason = format!("runs a command when {tool} opens this project");
                     self.add(Level::Review, &place, reason);
                 }
             }
+        }
+    }
+
+    /// npm runs commands in binding.gyp even with --ignore-scripts. Real ones print
+    /// a path, and never run the package's own index.js.
+    fn scan_binding(&mut self, path: &Path) {
+        let Some(text) = self.read(path) else { return };
+        if text.contains("<!(node index.js") {
+            let reason = "runs the package when it is installed, like Miasma";
+            self.add(Level::Known, path.display(), reason);
         }
     }
 
@@ -859,6 +937,13 @@ mod tests {
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.findings[0].place, "process 42");
         assert!(!format!("{:?}", report.findings).contains("TOKEN-VALUE"));
+    }
+
+    #[test]
+    fn a_shell_that_only_mentions_a_worm_is_not_a_known_sign() {
+        let mut report = Report::default();
+        report.scan_processes("42 /bin/zsh -c grep gh-token-monitor notes.txt\n");
+        assert_eq!(report.findings[0].level, Level::Review);
     }
 
     #[test]

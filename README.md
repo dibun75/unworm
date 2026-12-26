@@ -78,9 +78,10 @@ never reads the tokens. If you think a machine is infected, do not use
 
 ## `unworm check`
 
-Looks for published signs of Shai-Hulud, Mini Shai-Hulud and ChainDrop, and for
-things that run automatically: shell files, LaunchAgents, systemd user units,
-crontab, git hooks, and Claude Code and VS Code project settings.
+Looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma and ChainDrop,
+and for things that run automatically: shell files, LaunchAgents, systemd user
+units, crontab, git hooks, and Claude Code, Gemini CLI, Cursor and VS Code
+project settings.
 
 ```
 unworm check --projects ~/code
