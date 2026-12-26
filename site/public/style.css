@@ -90,8 +90,9 @@ mark { background: var(--worm); color: var(--ink); padding: .05em .3em; }
 .end .button { background: var(--worm); color: var(--ink); font-weight: 700; text-decoration: none; padding: .85rem 1.4rem; border-radius: .5rem; }
 .end .button:hover { background: #f8b1be; }
 .end :focus-visible { outline-color: var(--label); }
-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; padding-block: 2rem; font-size: 1.0625rem; }
-footer p { margin: 0; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.5rem 3rem; padding-block: 2.5rem; font-size: 1.0625rem; }
+footer p { margin: 0 0 .35rem; }
+footer nav { flex-direction: column; gap: .35rem; }
 
 @media (max-width: 56rem) {
   .hero, .now .wrap, .pair, .flip, .check { grid-template-columns: minmax(0, 1fr); }
