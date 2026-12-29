@@ -151,6 +151,7 @@ fn keyring() -> Result<Vec<(&'static str, &'static str)>, String> {
 /// Windows Credential Manager: the kind, and text in the name of the entry.
 const MANAGER: &[(&str, &str)] = &[
     ("GitHub CLI", "gh:github.com"),
+    ("GitHub CLI", "gh:_refreshable:github.com"),
     ("Git", "git:https://github.com"),
     ("Git", "git:https://gitlab.com"),
     ("Git", "git:https://bitbucket.org"),
@@ -209,6 +210,11 @@ mod tests {
         let listing = "    Target: LegacyGeneric:target=git:https://github.com\r\n\
                        \x20   Type: Generic\r\n    User: someone\r\n";
         assert_eq!(managed(listing), [("Git", "git:https://github.com")]);
+        let listing = "    Target: LegacyGeneric:target=gh:_refreshable:github.com:someone\r\n";
+        assert_eq!(
+            managed(listing),
+            [("GitHub CLI", "gh:_refreshable:github.com")]
+        );
         assert_eq!(managed("* NONE *"), []);
     }
 
