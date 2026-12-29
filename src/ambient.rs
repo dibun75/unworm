@@ -39,6 +39,8 @@ pub fn variables(names: impl Iterator<Item = OsString>) -> Vec<String> {
 /// `security` command that looks for it, and the name it is saved under.
 const KEYCHAIN: &[(&str, &str, &str)] = &[
     ("GitHub CLI", GENERIC, "gh:github.com"),
+    // A login whose token expires and is renewed by gh.
+    ("GitHub CLI", GENERIC, "gh:_refreshable:github.com"),
     ("Git", INTERNET, "github.com"),
     ("Git", INTERNET, "gitlab.com"),
     ("Git", INTERNET, "bitbucket.org"),
@@ -65,6 +67,7 @@ const INTERNET: &str = "find-internet-password";
 /// login is saved under.
 const KEYRING: &[(&str, &str, &str)] = &[
     ("GitHub CLI", "service", "gh:github.com"),
+    ("GitHub CLI", "service", "gh:_refreshable:github.com"),
     ("Git", "server", "github.com"),
     ("Git", "server", "gitlab.com"),
     ("Git", "server", "bitbucket.org"),
