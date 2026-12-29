@@ -94,6 +94,15 @@ pub(crate) fn ago(time: u64) -> String {
     }
 }
 
+/// Why an item is in the list. Most start by themselves, but not all.
+fn role(key: &str) -> &'static str {
+    match key {
+        ".ssh/authorized_keys" => "decides who can log in to this machine, and",
+        ".gitconfig" | ".config/git/config" => "can make Git run programs, and",
+        _ => "starts by itself and",
+    }
+}
+
 pub fn file(home: &Path) -> PathBuf {
     home.join(".unworm").join(LIST)
 }
@@ -134,17 +143,17 @@ impl Baseline {
                 continue;
             };
             for (key, hash) in &area.items {
-                let reason = match old.get(key) {
-                    None => "starts by itself and is new since your saved list",
+                let change = match old.get(key) {
+                    None => "is new",
                     // The scan reports what it cannot read now. What could not be
                     // read then was reported when the list was saved.
                     Some(old) if old == hash || old == UNREADABLE || hash == UNREADABLE => continue,
-                    Some(_) => "starts by itself and changed since your saved list",
+                    Some(_) => "changed",
                 };
                 changes.findings.push(Finding {
                     level: Level::Review,
                     place: area.place(key),
-                    reason: reason.to_string(),
+                    reason: format!("{} {change} since your saved list", role(key)),
                 });
             }
         }

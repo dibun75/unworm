@@ -75,6 +75,7 @@ fn an_unknown_worm_shows_up_as_new() {
     assert!(text.contains(": 6 new or changed"), "{text}");
     assert!(text.contains("com.apple.helper.plist") && text.contains("is new since"));
     assert!(text.contains(".zshrc\"\n            starts by itself and changed"));
+    assert!(text.contains(".gitconfig\"\n            can make Git run programs, and is new"));
     assert!(text.contains("0 known worm sign(s), 6 item(s) to review"));
     assert!(!text.contains("com.example.app") && !text.contains("FAKE-SECRET-VALUE"));
 
@@ -117,6 +118,33 @@ fn an_old_list_is_only_replaced_when_asked() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("list of 4 thing(s)"), "{text}");
     let (code, text) = f.run(&["check"], true);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn a_login_key_is_not_called_a_startup_item() {
+    let f = Fixture::new("login-key");
+    f.file("home/.ssh/authorized_keys", "one\n");
+    f.run(&["baseline"], false);
+    f.file("home/.ssh/authorized_keys", "one\ntwo\n");
+    let (code, text) = f.run(&["check"], false);
+    assert_eq!(code, Some(3), "{text}");
+    let reason = "decides who can log in to this machine, and changed since your saved list";
+    assert!(
+        text.contains(reason) && !text.contains("starts by itself and"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_new_project_folder_is_pointed_out() {
+    let f = Fixture::new("new-folder");
+    f.run(&["baseline"], false);
+    let (code, text) = f.run(&["baseline"], true);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("Not in your saved list yet"), "{text}");
+    f.run(&["baseline", "--replace"], true);
+    let (code, text) = f.run(&["baseline"], true);
     assert_eq!(code, Some(0), "{text}");
 }
 

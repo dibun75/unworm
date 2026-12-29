@@ -110,6 +110,13 @@ fn tarball(address: &str) -> Option<Package> {
     Some((name.clone(), version.to_string()))
 }
 
+/// `sha512-…<tab>@scope/name@1.2.3`, a key in the database of pnpm 11.
+pub fn pnpm_key(key: &str) -> Option<Package> {
+    let (_, package) = key.split_once('\t')?;
+    let at = package.get(1..)?.find('@')? + 1;
+    Some((package[..at].to_string(), package[at + 1..].to_string()))
+}
+
 /// `@scope-name-npm-1.2.3-0123456789-abc.zip`. The file name cannot tell where
 /// the scope ends, so the name comes from the paths listed in the archive.
 pub fn yarn_archive(file: &str, bytes: &[u8]) -> Option<Package> {

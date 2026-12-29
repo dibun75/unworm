@@ -84,8 +84,8 @@ never reads the tokens. If you think a machine is infected, do not use
 
 ## `unworm check`
 
-Looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma and ChainDrop,
-and for things that run automatically: shell files, LaunchAgents, systemd user
+Looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma, ChainDrop and
+DirtyBlanket, and for things that run automatically: shell files, LaunchAgents, systemd user
 units, crontab, git hooks, and Claude Code, Gemini CLI, Cursor and VS Code
 project settings.
 
@@ -109,7 +109,9 @@ it, packages are not compared with any list. It covers:
   `requirements*.txt`.
 - The npm, npx, Yarn, pnpm, Bun, pip and uv download caches in their usual
   places. A bad package that is only in a cache is listed for review, because it
-  was downloaded but may never have been installed.
+  was downloaded but may never have been installed. For pnpm 11 this needs the
+  `sqlite3` command, which macOS has. Without it, Unworm says that the cache was
+  not checked.
 
 After `unworm baseline`, it also shows what is new or changed since then.
 
@@ -159,8 +161,9 @@ the way of real tools: `.aws/credentials`, `.env`, `.git-credentials`, `.pypirc`
 and `.ssh/id_rsa_old` in your home folder. Nothing runs in the background, so you
 only hear about a read when you run `unworm check`.
 
-Backups, antivirus and searches through your home folder read files too, so a read
-is not proof of a worm. Unworm cannot tell which program it was. It does not notice
+This is new and lightly tested. Backups, antivirus and searches through your home
+folder read files too, so a read is not proof of a worm. How often backups cause a
+false alarm has not been measured. Unworm cannot tell which program it was. It does not notice
 a copy made with `cp -c` on macOS.
 
 ## `unworm respond`

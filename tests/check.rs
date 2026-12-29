@@ -277,12 +277,57 @@ fn yarn_pnpm_and_bun_caches() {
     assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("0 known worm sign(s), 5 item"), "{text}");
 
-    // A store this version cannot read is reported, not passed over.
+    // pnpm 11 has one database, read with the system's sqlite3.
+    let f = Fixture::new("pnpm 11 #1");
+    f.file("osv/MAL-0000-1.json", NPM_RECORD)
+        .file("home/.local/share/pnpm/store/v11/index.db", "")
+        .file("home/.sqliterc", ".print SHOULD-NOT-RUN\\n");
+    let database = f.0.join("home/.local/share/pnpm/store/v11/index.db");
+    let made = Command::new("/usr/bin/sqlite3")
+        .args(["-init", "/dev/null"])
+        .arg(&database)
+        .arg(
+            "CREATE TABLE package_index (key TEXT PRIMARY KEY, data BLOB) WITHOUT ROWID;
+             INSERT INTO package_index VALUES ('sha512-ab==' || char(9) || '@fake/worm@1.0.1', '');
+             INSERT INTO package_index VALUES ('sha512-cd==' || char(9) || 'fine@1.0.0', '');",
+        )
+        .status();
+    if made.is_ok_and(|status| status.success()) {
+        let (code, text) = f.run(true);
+        assert_eq!(code, Some(3), "{text}");
+        assert!(text.contains("0 known worm sign(s), 1 item"), "{text}");
+        assert!(text.contains("@fake/worm 1.0.1 is malicious"), "{text}");
+        assert!(!text.contains("SHOULD-NOT-RUN"), "{text}");
+        assert_eq!(fs::read_dir(database.parent().unwrap()).unwrap().count(), 1);
+
+        f.file("home/.local/share/pnpm/store/v11/index.db-wal", "x");
+        let (_, text) = f.run(true);
+        assert!(text.contains("newest packages not checked"), "{text}");
+    }
+
+    // A store that cannot be read is reported, not passed over.
     let f = Fixture::new("new-pnpm-store");
     f.file("home/.local/share/pnpm/store/v11/index.db", "");
     let (code, text) = f.run(true);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("store format is not supported"), "{text}");
+    assert!(text.contains("this pnpm store"), "{text}");
+}
+
+#[test]
+fn dirtyblanket() {
+    let f = Fixture::new("dirtyblanket");
+    let units = "home/.config/systemd/user";
+    f.file("home/.config/systemd/systemd-fontcached", "")
+        .file("home/.config/systemd/systemd-fontrenderd/tor/tor", "")
+        .file(&format!("{units}/systemd-fontrenderd.service"), "")
+        .file(&format!("{units}/systemd-fontcached.service"), "")
+        .file(
+            &format!("{units}/renamed.service"),
+            "ExecStart=/home/me/.config/systemd/systemd-fontcached\\n",
+        );
+    let (code, text) = f.run(false);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("5 known worm sign(s)"), "{text}");
 }
 
 #[test]

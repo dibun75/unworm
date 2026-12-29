@@ -419,16 +419,23 @@ fn run_baseline(options: &Options) -> ExitCode {
         }
     };
     if let Some(old) = &old {
-        let changes = old.compare(&report.areas).findings;
+        let Changes {
+            findings: changes,
+            not_compared,
+        } = old.compare(&report.areas);
         for f in &changes {
             println!("{:?}\n            {}", f.place, f.reason);
         }
         println!("{} new or changed since your saved list.", changes.len());
+        for area in &not_compared {
+            println!("Not in your saved list yet: {area:?}.");
+        }
         if !options.replace {
             println!(
                 "Nothing was saved. If you recognise all of it, run this again with --replace."
             );
-            return ExitCode::from(if changes.is_empty() { 0 } else { 3 });
+            let same = changes.is_empty() && not_compared.is_empty();
+            return ExitCode::from(if same { 0 } else { 3 });
         }
     }
     match baseline::save(&options.home, &report.areas, old) {

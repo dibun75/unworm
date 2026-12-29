@@ -111,6 +111,22 @@ const HOME_ARTEFACTS: &[(&str, &str)] = &[
         "Miasma payload",
     ),
     (".config/node/sync.js", "Miasma payload"),
+    (
+        ".config/systemd/user/systemd-fontcached.service",
+        "DirtyBlanket background service",
+    ),
+    (
+        ".config/systemd/user/systemd-fontrenderd.service",
+        "DirtyBlanket background service",
+    ),
+    (
+        ".config/systemd/systemd-fontcached",
+        "DirtyBlanket backdoor",
+    ),
+    (
+        ".config/systemd/systemd-fontrenderd",
+        "DirtyBlanket's own folder",
+    ),
 ];
 
 /// Names that Miasma uses but that could also belong to something else.
@@ -164,6 +180,9 @@ const KNOWN_NAMES: &[&str] = &[
     ".local/share/updater/update.py",
     ".github/setup.js",
     ".claude/math_init.js",
+    "systemd-fontcached",
+    "systemd-fontrenderd",
+    "hellscripter/install-scripts",
 ];
 
 const SHELL_FILES: &[&str] = &[
@@ -613,10 +632,12 @@ impl Report {
         }
     }
 
-    /// pnpm keeps one JSON file per package beside the package contents.
+    /// Up to version 10, pnpm keeps one JSON file per package beside the package
+    /// contents. Version 11 has a database instead.
     fn scan_pnpm_store(&mut self, dir: &Path) {
-        if dir.join("index.db").exists() {
-            return self.error(dir.display(), "this pnpm store format is not supported");
+        let database = dir.join("index.db");
+        if database.exists() {
+            return self.scan_pnpm_database(&database);
         }
         // Version 10 has a folder for these files, older ones mix them in.
         let index = dir.join("index");
@@ -629,6 +650,45 @@ impl Report {
             if path.extension().is_some_and(|e| e == "json") {
                 self.check_cached_manifest(&path);
             }
+        }
+    }
+
+    /// Uses the system's own sqlite3, which never writes to the store this way.
+    fn scan_pnpm_database(&mut self, path: &Path) {
+        let mut address = String::from("file:");
+        for byte in path.to_string_lossy().bytes() {
+            match byte {
+                b'/' | b'.' | b'-' | b'_' => address.push(byte as char),
+                _ if byte.is_ascii_alphanumeric() => address.push(byte as char),
+                _ => address.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        address.push_str("?immutable=1");
+        let out = system("sqlite3")
+            // Without -init, sqlite3 runs commands from ~/.sqliterc.
+            .args(["-batch", "-init", "/dev/null", "-readonly"])
+            .arg(address)
+            .arg("SELECT key FROM package_index")
+            .output();
+        match out {
+            Ok(out) if out.status.success() => {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some((name, version)) = lockfile::pnpm_key(line) {
+                        self.check_package(path, Ecosystem::Npm, &name, &version, State::Cached);
+                    }
+                }
+            }
+            Ok(_) => self.error(path.display(), "sqlite3 could not read this pnpm store"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.error(path.display(), "reading this pnpm store needs sqlite3");
+            }
+            Err(e) => self.error(path.display(), e),
+        }
+        // Packages that pnpm has not moved into the database itself yet.
+        let recent = path.with_file_name("index.db-wal");
+        if fs::metadata(&recent).is_ok_and(|meta| meta.len() > 0) {
+            let why = "newest packages not checked, because pnpm has not finished saving them";
+            self.error(recent.display(), why);
         }
     }
 
