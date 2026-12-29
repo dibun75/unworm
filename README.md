@@ -26,7 +26,7 @@ brew tap dibun75/unworm https://github.com/dibun75/unworm
 brew install dibun75/unworm/unworm
 ```
 
-Or download the program for macOS or Linux, with checksums, from the
+Or download the program for macOS, Linux or Windows, with checksums, from the
 [latest release](https://github.com/dibun75/unworm/releases/latest).
 
 Install it before you need it. If you think a machine is infected, keep it
@@ -39,15 +39,26 @@ disconnected and copy the `unworm` program over from a clean one.
 | macOS on Apple silicon | Tested, except stopping a real LaunchAgent |
 | macOS on Intel | Only started, under Rosetta |
 | Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
-| Windows | Not supported |
+| Windows 11 on Intel or AMD | Partly supported, see [Windows](#windows). Tested on one real PC |
 
-The automated tests for 0.3.0 pass on macOS on Apple silicon, on Ubuntu 24.04 and
-Alpine on Intel, and on Ubuntu 24.04 on an emulated ARM processor. The Linux tests in
-the table were done with earlier versions, on Intel in an emulated machine. Desktop
-keyrings were tested on Debian 13 on ARM and Ubuntu 24.04 on Intel.
+The automated tests for 0.4.0 pass on macOS on Apple silicon, on Ubuntu 24.04 and
+Alpine on Intel, and on Ubuntu 24.04 on an emulated ARM processor. They have not been
+run on Windows, where the commands were tried by hand. The Linux tests in the table
+were done with earlier versions, on Intel in an emulated machine. Desktop keyrings
+were tested on Debian 13 on ARM and Ubuntu 24.04 on Intel.
 
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
+
+## Windows
+
+`inventory`, `check`, `baseline` and `audit` work on Windows 10 (version 2004) and
+later. `decoy`, `respond` and `undo` do not yet: they say so and change nothing.
+
+- `inventory` also names developer logins in Windows Credential Manager. It does not
+  check which files other users can read.
+- `check` and `baseline` look at startup folders, registry Run entries, scheduled
+  tasks and PowerShell profiles.
 
 ## `unworm inventory`
 

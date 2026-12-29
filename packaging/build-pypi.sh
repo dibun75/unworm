@@ -8,11 +8,13 @@ out=$PWD/target/pypi
 rm -rf "$src" "$out" && mkdir -p "$src"
 cp -R src tests examples Cargo.toml Cargo.lock LICENSE README.md packaging/pypi/pyproject.toml "$src/"
 cd "$src"
-uvx 'maturin>=1.7,<2' sdist --out "$out"
+uvx 'maturin==1.17.3' sdist --out "$out"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  uvx 'maturin>=1.7,<2' build --release --locked --target "$target" --out "$out"
+  uvx 'maturin==1.17.3' build --release --locked --target "$target" --out "$out"
 done
 for target in aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-  uvx 'maturin>=1.7,<2' build --release --locked --target "$target" --out "$out" \
+  uvx 'maturin==1.17.3' build --release --locked --target "$target" --out "$out" \
     --compatibility manylinux2014 musllinux_1_2
 done
+RUSTFLAGS="$windows_flags" uvx 'maturin==1.17.3' build --release --locked \
+  --target x86_64-pc-windows-gnu --out "$out"

@@ -277,6 +277,7 @@ const PYTHONS: &[&str] = &[
 
 /// Prints one `pid name command` line per process. Uses no PowerShell modules,
 /// because a worm can put a fake one in the user's module folder.
+#[cfg(not(target_os = "linux"))]
 const WINDOWS_PROCESSES: &str = r"$ErrorActionPreference = 'Stop'
 foreach ($p in ([wmisearcher]'select ProcessId, Name, CommandLine from Win32_Process').Get()) {
   [Console]::WriteLine((('{0} {1} {2}' -f $p.ProcessId, $p.Name, $p.CommandLine) -replace '[\r\n]+', ' '))

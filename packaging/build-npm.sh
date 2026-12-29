@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the four binaries and assemble the npm package in target/npm. Publishes nothing.
+# Build the five binaries and assemble the npm package in target/npm. Publishes nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . packaging/env.sh
@@ -17,3 +17,6 @@ x86_64-apple-darwin darwin-x64
 aarch64-unknown-linux-musl linux-arm64
 x86_64-unknown-linux-musl linux-x64
 T
+RUSTFLAGS="$windows_flags" cargo build --quiet --locked --release --target x86_64-pc-windows-gnu
+mkdir -p "$out/bin/win32-x64"
+cp target/x86_64-pc-windows-gnu/release/unworm.exe "$out/bin/win32-x64/"
