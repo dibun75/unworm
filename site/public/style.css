@@ -90,6 +90,9 @@ mark { background: var(--worm); color: var(--ink); padding: .05em .3em; }
 .stage { --worm-height: clamp(17rem, 30vw, 23rem); position: relative; }
 .stage::after { content: ""; position: absolute; left: 50%; top: -1rem; height: calc(var(--worm-height) + 1.5rem); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 26px 6px rgb(242 145 164 / .6); mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); pointer-events: none; }
 
+.unknown { padding-top: var(--gap); }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 4rem; }
+
 .order { padding-top: var(--gap); }
 .order h2 { max-width: 18ch; }
 /* The worm picture bends six times, at even distances: one bend for each step. */
@@ -135,7 +138,7 @@ footer nav { flex-direction: column; gap: .35rem; }
   .trail img { left: -7.75rem; }
   .trail li, .trail li:nth-child(even) { margin-left: 5.4rem; grid-template-columns: minmax(0, 1fr); }
   .trail li::before { font-size: 2.2rem; margin-bottom: .35rem; }
-  .limits ul { grid-template-columns: minmax(0, 1fr); }
+  .limits ul, .two { grid-template-columns: minmax(0, 1fr); }
   .check pre { font-size: .875rem; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

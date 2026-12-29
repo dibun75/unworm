@@ -76,7 +76,7 @@ brew install dibun75/unworm/unworm</code></pre>
 <section class="check wrap">
   <div>
     <h2>Look for its traces</h2>
-    <p><code>unworm check</code> looks for published signs of <a href="#worms">four worm families</a>. It also checks what starts by itself: shell files, background services, git hooks, and settings for Claude Code, Gemini CLI, Cursor and VS Code.</p>
+    <p><code>unworm check</code> looks for published signs of <a href="#worms">five worm families</a>. It also checks what starts by itself: shell files, background services, git hooks, and settings for Claude Code, Gemini CLI, Cursor and VS Code.</p>
     <p>Give it a downloaded list of <a href="https://osv.dev">known malicious packages</a> and it compares your lockfiles with that too. It changes nothing and makes no network calls.</p>
   </div>
   <figure>
@@ -96,9 +96,9 @@ KNOWN SIGN  "code/shop/package-lock.json"
 
 <section class="scan" id="worms" aria-labelledby="worms-title">
   <div class="wrap scan-head">
-    <h2 id="worms-title">Unworm knows 4 worm families</h2>
+    <h2 id="worms-title">Unworm knows 5 worm families</h2>
   </div>
-  <div class="stage"><div class="reel" tabindex="0" role="region" aria-label="The four worm families">
+  <div class="stage"><div class="reel" tabindex="0" role="region" aria-label="The five worm families">
     <ul>
       <li data-shape="hulud">
         <h3>Shai-Hulud</h3>
@@ -120,10 +120,31 @@ KNOWN SIGN  "code/shop/package-lock.json"
         <p>Since August 2026. Runs when you install an infected npm package, and again when you open the project in VS Code.</p>
         <p class="tell">Gives itself away with <code>.claude/math_init.js</code></p>
       </li>
+      <li data-shape="blanket">
+        <h3>DirtyBlanket</h3>
+        <p>Since September 2026. Attacks Linux only. Uses your SSH keys and npm logins to spread, and hides as a font service.</p>
+        <p class="tell">Gives itself away with <code>systemd-fontcached</code></p>
+      </li>
     </ul>
   </div></div>
   <div class="wrap">
-    <p>Last updated 27 December 2026, from Unit 42’s reports on <a href="https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/">npm attacks</a> and <a href="https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/">ChainDrop</a>. A new worm can spread before anyone has described it. For new cases, follow <a href="https://osv.dev">OSV</a> and <a href="https://github.com/advisories?query=type%3Amalware">GitHub’s malware advisories</a>.</p>
+    <p>Last updated 29 December 2026, from Unit 42’s reports on <a href="https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/">npm attacks</a> and <a href="https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/">ChainDrop</a>, and SafeDep’s on <a href="https://safedep.io/dirtyblanket-express-impersonation-npm">DirtyBlanket</a>. A new worm can spread before anyone has described it. For new cases, follow <a href="https://osv.dev">OSV</a> and <a href="https://github.com/advisories?query=type%3Amalware">GitHub’s malware advisories</a>.</p>
+  </div>
+</section>
+
+<section class="unknown wrap" id="unknown" aria-labelledby="unknown-title">
+  <h2 id="unknown-title">Notice a worm nobody has named</h2>
+  <div class="two">
+    <div>
+      <h3>Compare with a healthy day</h3>
+      <p>Most worms make themselves start again. Run <code>unworm baseline</code> while your machine is healthy, and it saves a list of what starts by itself. After that, <code>unworm check</code> shows what is new or changed.</p>
+      <p>The list stays on your machine. It holds paths and hashes, never what is in your files.</p>
+    </div>
+    <div>
+      <h3>Leave fake keys out</h3>
+      <p>Some worms read your keys and leave nothing behind. <code>unworm decoy</code> shows where fake keys would fit, and places them if you add <code>--apply</code>. If something reads one, <code>unworm check</code> tells you when.</p>
+      <p>It can’t tell you what read it, and backups can cause a false alarm.</p>
+    </div>
   </div>
 </section>
 
@@ -157,7 +178,7 @@ KNOWN SIGN  "code/shop/package-lock.json"
 <section class="limits wrap" id="limits">
   <h2>What it can’t promise</h2>
   <ul>
-    <li><strong>A clean result is not proof.</strong> Worms change their file names, and Unworm finds the signs it knows.</li>
+    <li><strong>A clean result is not proof.</strong> Worms change their file names, and one that steals and leaves may change nothing that Unworm compares.</li>
     <li><strong>It is an early version.</strong> It has been tested only against harmless imitations, never a live worm.</li>
     <li><strong>It doesn’t see everything.</strong> It looks in the usual places, so keys saved elsewhere can be missed. It checks npm and Python packages, but not other languages.</li>
     <li><strong>There is no Windows version.</strong> The README lists what has been tested on macOS and Linux.</li>

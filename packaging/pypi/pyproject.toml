@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "unworm"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. Finds credentials and worm traces, and guides a safe response."
 readme = "README.md"
 license = "Apache-2.0"

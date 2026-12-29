@@ -84,6 +84,21 @@ const shapes = {
       }
     }
   },
+  // A blanket with something crawling under it.
+  blanket(dot, t) {
+    const at = Math.sin(t * 0.45) * 0.6;
+    for (let i = 0; i <= 62; i++) {
+      for (let j = 0; j <= 30; j++) {
+        const x = (i / 62) * 2 - 1, d = (j / 30) * 2 - 1;
+        const wave = Math.sin(x * 5 + t * 0.8 + d * 2) * 0.05 + Math.sin(d * 6 - t * 0.5) * 0.03;
+        const crawl = [0, 1, 2].reduce((sum, k) => {
+          const dx = x - at + k * 0.26, dy = d - Math.sin(t * 1.3 - k) * 0.12;
+          return sum + (0.42 - k * 0.08) * Math.exp(-(dx * dx * 40 + dy * dy * 14));
+        }, 0);
+        dot(x * (1 + d * 0.14), d * 0.5 + 0.2 - wave - crawl, wave * 6 + crawl * 2.4);
+      }
+    }
+  },
 };
 
 // Copies fill the loop. Only the first set is read aloud.
