@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f3d72"/><stop offset="1" stop-color="#14284b"/></linearGradient>
+    <linearGradient id="skin" gradientUnits="userSpaceOnUse" x1="200" y1="180" x2="820" y2="860"><stop offset="0" stop-color="#f7a3b3"/><stop offset="1" stop-color="#ec6f8a"/></linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <!-- A worm in the shape of a U -->
+  <path d="M322 372V560A190 190 0 0 0 702 560V340" fill="none" stroke="url(#skin)" stroke-width="188" stroke-linecap="round"/>
+  <path d="M322 372V560A190 190 0 0 0 702 560V420" fill="none" stroke="#c9486a" stroke-opacity=".55" stroke-width="188" stroke-dasharray="14 72"/>
+  <circle cx="702" cy="318" r="122" fill="#f7a3b3"/>
+  <circle cx="660" cy="300" r="30" fill="#0b1428"/><circle cx="748" cy="300" r="30" fill="#0b1428"/>
+  <circle cx="670" cy="289" r="10" fill="#fff"/><circle cx="758" cy="289" r="10" fill="#fff"/>
+</svg>

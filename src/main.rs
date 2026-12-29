@@ -1,6 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -156,6 +156,9 @@ fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Opti
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let command = args.first().map(|a| a.to_string_lossy().into_owned());
+    if cfg!(windows) && args.is_empty() && io::stdin().is_terminal() {
+        return start_menu();
+    }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -189,6 +192,30 @@ fn main() -> ExitCode {
         Ok(options) => run(&options),
         Err(message) => fail(&message),
     }
+}
+
+/// Without a command, unworm was probably opened from the Start menu. That
+/// window closes when the program ends, so it waits before and after.
+fn start_menu() -> ExitCode {
+    println!(
+        "Unworm looks for signs of worms that steal developer credentials.\n\
+         It is a command-line tool: open Terminal and run unworm --help for everything\n\
+         it can do.\n\n\
+         Press Enter to check this PC now. That changes nothing and uses no network.\n\
+         To stop, close this window."
+    );
+    let mut line = String::new();
+    // Nothing is read when the input was closed instead.
+    if !matches!(io::stdin().read_line(&mut line), Ok(1..)) {
+        return ExitCode::SUCCESS;
+    }
+    let code = match parse(std::iter::empty(), "check") {
+        Ok(options) => run_check(&options),
+        Err(message) => fail(&message),
+    };
+    println!("\nPress Enter to close this window.");
+    let _ = io::stdin().read_line(&mut line);
+    code
 }
 
 fn inventory(options: &Options) -> ExitCode {
