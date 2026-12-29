@@ -275,6 +275,22 @@ const PYTHONS: &[&str] = &[
     "pipx/venvs/*",
 ];
 
+/// Defender's own tasks name the folder of its current version, which changes with
+/// every update. Only administrators can write there, so the version is left out of
+/// the saved list. Any other change to the command still counts.
+fn without_defender_version(line: &str) -> String {
+    const FOLDER: &str = r"C:\ProgramData\Microsoft\Windows Defender\Platform\";
+    if let Some((before, after)) = line.split_once(FOLDER) {
+        if let Some((version, rest)) = after.split_once('\\') {
+            let plain = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
+            if version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(plain) {
+                return format!("{before}{FOLDER}*\\{rest}");
+            }
+        }
+    }
+    line.to_string()
+}
+
 /// Prints one `pid name command` line per process. Uses no PowerShell modules,
 /// because a worm can put a fake one in the user's module folder.
 #[cfg(not(target_os = "linux"))]
@@ -999,7 +1015,7 @@ impl Report {
                 runs = Some(String::new());
             }
             if let Some(text) = &mut runs {
-                text.push_str(line);
+                text.push_str(&without_defender_version(line));
                 text.push('\n');
             }
             if line.ends_with("</Actions>") {
@@ -1413,6 +1429,23 @@ mod tests {
             places(scan("1", "a.exe", extra)),
             ["scheduled task \\node_modules\\x"]
         );
+    }
+
+    #[test]
+    fn a_defender_update_is_not_a_change() {
+        let line = |folder: &str, file: &str| {
+            without_defender_version(&format!(
+                r"<Command>C:\ProgramData\Microsoft\Windows Defender\{folder}\{file}</Command>"
+            ))
+        };
+        let old = line(r"Platform\4.18.26100.5-0", "MpCmdRun.exe");
+        assert_eq!(old, line(r"Platform\4.18.26110.3-0", "MpCmdRun.exe"));
+        // Another program or another folder is still a change.
+        assert_ne!(old, line(r"Platform\4.18.26100.5-0", "other.exe"));
+        assert_ne!(old, line(r"Platform\4.18.26100.5-0\x", "MpCmdRun.exe"));
+        assert_ne!(old, line(r"Platform\evil", "MpCmdRun.exe"));
+        assert_ne!(old, line(r"Platform\..", "MpCmdRun.exe"));
+        assert_ne!(old, line(r"Other\4.18.26100.5-0", "MpCmdRun.exe"));
     }
 
     #[test]
