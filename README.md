@@ -41,8 +41,10 @@ disconnected and copy the `unworm` program over from a clean one.
 | Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
 | Windows | Not supported |
 
-The automated tests pass on all of the Linux systems above. The Intel machine was
-an emulated one. Desktop keyrings were tested on Debian 13 on ARM only.
+The automated tests for 0.3.0 pass on macOS on Apple silicon, on Ubuntu 24.04 and
+Alpine on Intel, and on Ubuntu 24.04 on an emulated ARM processor. The Linux tests in
+the table were done with earlier versions, on Intel in an emulated machine. Desktop
+keyrings were tested on Debian 13 on ARM only.
 
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
