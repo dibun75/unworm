@@ -1,5 +1,10 @@
 # Shared by the build scripts: rustup's stable toolchain and its bundled linker.
-tc=$(dirname "$(rustup which --toolchain stable rustc)")
+# Without rustup, set UNWORM_RUST to the folder of an official Rust toolchain.
+if [ -n "${UNWORM_RUST:-}" ]; then
+  tc=$UNWORM_RUST/bin
+else
+  tc=$(dirname "$(rustup which --toolchain stable rustc)")
+fi
 export PATH="$tc:$PATH"
 lld=$(find "$tc/../lib/rustlib" -name rust-lld | head -1)
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$lld"
