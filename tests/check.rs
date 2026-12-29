@@ -82,6 +82,19 @@ fn token_monitor_warns_against_revoking() {
 }
 
 #[test]
+fn miasma_files_on_windows() {
+    let f = Fixture::new("miasma-windows");
+    f.file("home/AppData/Local/NodeJS/sync.js", "").file(
+        "home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/a.lnk",
+        // Shortcuts hold UTF-16 text.
+        &"node NodeJS\\sync.js".replace("", "\0"),
+    );
+    let (code, text) = f.run(false);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(text.contains("2 known"), "{text}");
+}
+
+#[test]
 fn shell_files_give_a_line_number_and_no_content() {
     let f = Fixture::new("shell");
     f.file(
@@ -157,6 +170,21 @@ fn unreadable_input_is_reported_not_ignored() {
     assert!(text.contains("could not check"), "{text}");
 }
 
+#[cfg(windows)]
+#[test]
+fn respond_and_undo_refuse_on_windows() {
+    for args in [&["respond", "--apply"][..], &["undo", "."]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_unworm"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert!(text.contains("not supported on Windows"), "{text}");
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn respond_prints_a_plan_and_changes_nothing() {
     let f = Fixture::new("respond");

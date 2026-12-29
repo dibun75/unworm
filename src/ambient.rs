@@ -89,6 +89,8 @@ pub fn saved_logins() -> Result<Vec<(&'static str, &'static str)>, String> {
         keychain()
     } else if cfg!(target_os = "linux") {
         keyring()
+    } else if cfg!(windows) {
+        credential_manager()
     } else {
         Err("not supported on this system".to_string())
     }
@@ -146,6 +148,36 @@ fn keyring() -> Result<Vec<(&'static str, &'static str)>, String> {
     Ok(found)
 }
 
+/// Windows Credential Manager: the kind, and text in the name of the entry.
+const MANAGER: &[(&str, &str)] = &[
+    ("GitHub CLI", "gh:github.com"),
+    ("Git", "git:https://github.com"),
+    ("Git", "git:https://gitlab.com"),
+    ("Git", "git:https://bitbucket.org"),
+    ("PyPI", "https://upload.pypi.org/legacy/"),
+    ("crates.io", "cargo-registry:"),
+    ("Docker", "https://index.docker.io/v1/"),
+    ("Codex", "Codex Auth"),
+];
+
+/// `cmdkey /list` prints the names of saved logins and cannot print passwords.
+fn credential_manager() -> Result<Vec<(&'static str, &'static str)>, String> {
+    let out = crate::system("cmdkey.exe")
+        .arg("/list")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("cmdkey failed".to_string());
+    }
+    Ok(managed(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn managed(listing: &str) -> Vec<(&'static str, &'static str)> {
+    let found = MANAGER.iter().filter(|(_, name)| listing.contains(name));
+    found.copied().collect()
+}
+
 /// The answer is two lists, unlocked and locked: `([objectpath '/org/…'], @ao [])`.
 fn has_item(answer: &str) -> bool {
     answer.contains("'/")
@@ -170,6 +202,14 @@ mod tests {
             variables(names.iter().map(OsString::from)),
             ["AWS_ACCESS_KEY_ID", "NPM_TOKEN", "openai_api_key"]
         );
+    }
+
+    #[test]
+    fn reads_credential_manager_names() {
+        let listing = "    Target: LegacyGeneric:target=git:https://github.com\r\n\
+                       \x20   Type: Generic\r\n    User: someone\r\n";
+        assert_eq!(managed(listing), [("Git", "git:https://github.com")]);
+        assert_eq!(managed("* NONE *"), []);
     }
 
     #[test]

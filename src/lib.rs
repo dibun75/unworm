@@ -30,10 +30,30 @@ pub fn clean(text: &str) -> String {
         .collect()
 }
 
+/// A path or other place, safe to print. Unix file names can hold control
+/// characters, so there it is escaped. On Windows escaping would double every
+/// backslash, so there the characters are removed instead.
+pub fn shown(place: impl AsRef<Path>) -> String {
+    let place = place.as_ref();
+    if cfg!(windows) {
+        let text = place.to_string_lossy().replace('/', "\\");
+        format!("\"{}\"", clean(&text))
+    } else {
+        format!("{place:?}")
+    }
+}
+
 /// A system command from its fixed location. PATH is not used, because a worm
 /// can change it to put a fake command first.
 pub(crate) fn system(name: &str) -> Command {
-    let folders = ["/usr/bin", "/bin", "/run/current-system/sw/bin"];
+    let folders: &[&str] = if cfg!(windows) {
+        &[
+            r"C:\Windows\System32",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0",
+        ]
+    } else {
+        &["/usr/bin", "/bin", "/run/current-system/sw/bin"]
+    };
     let found = folders.iter().map(|dir| Path::new(dir).join(name));
     let found = found.into_iter().find(|path| path.exists());
     Command::new(found.unwrap_or_else(|| Path::new(folders[0]).join(name)))
@@ -71,6 +91,19 @@ const KNOWN: &[(&str, &str)] = &[
     (".claude/.credentials.json", "Claude Code"),
     (".codex/auth.json", "Codex"),
     (".gemini/oauth_creds.json", "Gemini CLI"),
+    // Windows keeps these elsewhere.
+    ("AppData/Roaming/GitHub CLI/hosts.yml", "GitHub CLI"),
+    ("_netrc", "netrc"),
+    (
+        "AppData/Roaming/gcloud/application_default_credentials.json",
+        "Google Cloud",
+    ),
+    ("AppData/Roaming/gcloud/credentials.db", "Google Cloud"),
+    (
+        "AppData/Roaming/terraform.d/credentials.tfrc.json",
+        "Terraform",
+    ),
+    ("AppData/Roaming/NuGet/NuGet.Config", "NuGet"),
 ];
 
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "venv"];

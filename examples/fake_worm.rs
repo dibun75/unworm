@@ -68,7 +68,16 @@ pub fn plant(root: &Path) -> io::Result<()> {
             r#"{"id":"MAL-0000-0000","affected":[{"package":{"ecosystem":"npm","name":"fake-worm-package"},"versions":["1.0.1"]}]}"#,
         ),
     ];
-    for (path, text) in files {
+    // Miasma at its Windows location, and a Windows startup file.
+    let windows: &[(&str, &str)] = &[
+        ("home/AppData/Local/NodeJS/sync.js", &script),
+        (
+            "home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/monitor.cmd",
+            "rem miasma-monitor, harmless test file\r\n",
+        ),
+    ];
+    let windows = if cfg!(windows) { windows } else { &[] };
+    for (path, text) in files.iter().chain(windows) {
         let path = root.join(path);
         fs::create_dir_all(path.parent().expect("every path has a parent"))?;
         fs::write(path, text)?;

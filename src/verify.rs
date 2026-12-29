@@ -76,7 +76,9 @@ pub fn github() -> State {
 
 /// `npm`, talking to npmjs.com only.
 pub(crate) fn npm(home: &Path) -> Command {
-    let mut command = Command::new("npm");
+    let mut command = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
+    // Stops Windows from running a program called "node" from the home folder.
+    command.env("NoDefaultCurrentDirectoryInExePath", "1");
     // Started in the home folder, so a project's .npmrc has no effect.
     command
         .current_dir(home)

@@ -9,9 +9,9 @@ use unworm::apply;
 use unworm::audit::{self, Audit};
 use unworm::baseline::{self, Baseline, Changes};
 use unworm::check::{self, Ecosystem, Level};
-use unworm::clean;
 use unworm::decoy::Decoys;
 use unworm::verify::{self, State};
+use unworm::{clean, shown};
 
 const USAGE: &str = "\
 unworm: local-only incident kit for developer machines
@@ -58,6 +58,8 @@ Options:
   -h, --help        Show this help
   -V, --version     Show the version
 
+On Windows, decoy, respond and undo are not supported yet.
+
 Exit codes: 0 finished, 1 something could not be checked, 2 wrong usage,
 3 found something";
 
@@ -78,10 +80,14 @@ struct Options {
     remove: bool,
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
-    let mut home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+fn home_folder() -> Option<PathBuf> {
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|h| !h.is_empty())
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>, command: &str) -> Result<Options, String> {
+    let mut home = home_folder();
     let mut own_home = true;
     let mut projects = Vec::new();
     let mut advisories = None;
@@ -154,6 +160,15 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    if cfg!(windows) && matches!(command.as_deref(), Some("decoy" | "respond" | "undo")) {
+        // Windows may stop recording when files are read, so a decoy that looks
+        // untouched would prove nothing.
+        eprintln!(
+            "unworm: decoy, respond and undo are not supported on Windows yet. Nothing was changed.\n\
+             Use `unworm check` to look for worm signs."
+        );
+        return ExitCode::from(2);
+    }
     let run: fn(&Options) -> ExitCode = match command.as_deref() {
         Some("inventory") => inventory,
         Some("check") => run_check,
@@ -193,8 +208,7 @@ fn inventory(options: &Options) -> ExitCode {
         } else {
             ""
         };
-        // Debug formatting escapes control characters in file names.
-        println!("{:<16} {:?}{note}", f.kind, f.path);
+        println!("{:<16} {}{note}", f.kind, shown(&f.path));
     }
     println!(
         "\n{} possible credential location(s). No file was opened.",
@@ -202,8 +216,11 @@ fn inventory(options: &Options) -> ExitCode {
     );
     let ambient = Ambient::of(options);
     ambient.print();
+    if cfg!(windows) {
+        println!("Not checked: who else can read these files.");
+    }
     for (path, kind) in &report.errors {
-        eprintln!("could not check {path:?}: {kind}");
+        eprintln!("could not check {}: {kind}", shown(path));
     }
     let mut unknown = false;
     if options.verify {
@@ -367,6 +384,11 @@ fn run_decoy(options: &Options) -> ExitCode {
     }
 }
 
+/// Windows starts the full path of a project folder with extra characters.
+fn shown_area(name: &str) -> String {
+    shown(name.trim_start_matches(r"\\?\"))
+}
+
 fn compare_baseline(options: &Options, report: &mut check::Report) -> String {
     match Baseline::load(&options.home) {
         Ok(Some(saved)) => {
@@ -380,7 +402,8 @@ fn compare_baseline(options: &Options, report: &mut check::Report) -> String {
                 findings.len()
             );
             for area in not_compared {
-                text.push_str(&format!("\nNot compared, not in that list: {area:?}."));
+                let area = shown_area(&area);
+                text.push_str(&format!("\nNot compared, not in that list: {area}."));
             }
             report.findings.extend(findings);
             text
@@ -424,11 +447,11 @@ fn run_baseline(options: &Options) -> ExitCode {
             not_compared,
         } = old.compare(&report.areas);
         for f in &changes {
-            println!("{:?}\n            {}", f.place, f.reason);
+            println!("{}\n            {}", shown(&f.place), f.reason);
         }
         println!("{} new or changed since your saved list.", changes.len());
         for area in &not_compared {
-            println!("Not in your saved list yet: {area:?}.");
+            println!("Not in your saved list yet: {}.", shown_area(area));
         }
         if !options.replace {
             println!(
@@ -441,9 +464,9 @@ fn run_baseline(options: &Options) -> ExitCode {
     match baseline::save(&options.home, &report.areas, old) {
         Ok(count) => println!(
             "Saved a list of {count} thing(s) that start by themselves or can make others start:\n\
-             {:?}\n\
+             {}\n\
              From now on, unworm check shows what is new or changed.",
-            baseline::file(&options.home)
+            shown(baseline::file(&options.home))
         ),
         Err(e) => {
             let place = baseline::file(&options.home).display().to_string();
@@ -457,7 +480,7 @@ fn run_baseline(options: &Options) -> ExitCode {
         );
     }
     for (place, why) in &report.errors {
-        eprintln!("could not check {place:?}: {why}");
+        eprintln!("could not check {}: {why}", shown(place));
     }
     if report.errors.is_empty() {
         ExitCode::SUCCESS
@@ -508,9 +531,8 @@ fn run_audit(args: &[OsString]) -> ExitCode {
         show("GitHub", Audit::github(&since), &pages);
     }
     if npm {
-        let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
-        let result = match home {
-            Some(home) => Audit::npm(&since, &PathBuf::from(home)),
+        let result = match home_folder() {
+            Some(home) => Audit::npm(&since, &home),
             None => Err("cannot find your home folder".to_string()),
         };
         show("npm", result, &["https://www.npmjs.com/settings/~/tokens"]);
@@ -615,13 +637,12 @@ fn run_check(options: &Options) -> ExitCode {
     let mut report = scan(options);
     let compared = compare(options, &mut report);
 
-    // Debug formatting escapes control characters in names.
     for f in &report.findings {
         let label = match f.level {
             Level::Known => "KNOWN SIGN",
             Level::Review => "REVIEW",
         };
-        println!("{label:<11} {:?}\n            {}", f.place, f.reason);
+        println!("{label:<11} {}\n            {}", shown(&f.place), f.reason);
     }
     let known = report
         .findings
@@ -641,6 +662,11 @@ fn run_check(options: &Options) -> ExitCode {
         println!("This is not proof that the machine is clean.");
     }
     println!("{compared}");
+    if !report.windows_seen.is_empty() {
+        let seen = report.windows_seen.iter();
+        let seen: Vec<String> = seen.map(|(what, n)| format!("{n} {what}")).collect();
+        println!("Looked at {}.", seen.join(", "));
+    }
     if options.projects.is_empty() {
         println!("Not checked: projects. Add --projects DIR.");
     }
@@ -660,7 +686,7 @@ fn run_check(options: &Options) -> ExitCode {
         }
     }
     for (place, why) in &report.errors {
-        eprintln!("could not check {place:?}: {why}");
+        eprintln!("could not check {}: {why}", shown(place));
     }
     if !report.findings.is_empty() {
         ExitCode::from(3)
