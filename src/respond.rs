@@ -1,9 +1,8 @@
 //! Builds the ordered response plan as text. Runs nothing and changes nothing.
 
-use std::path::Path;
-
 use crate::check::{Finding, Level};
-use crate::{clean, lockfile, python};
+use crate::windows::Entry;
+use crate::{clean, lockfile, python, shown};
 
 /// Where to replace each kind of credential, most urgent first. npm comes first
 /// because a stolen npm token lets the worm spread to other people.
@@ -35,6 +34,27 @@ fn quote(text: &str) -> String {
     format!("'{}'", clean(text).replace('\'', "'\\''"))
 }
 
+/// The same for PowerShell, which also takes curly quotes as quotes.
+fn quote_powershell(text: &str) -> String {
+    let mut out = String::from("'");
+    for c in clean(text).chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out + "'"
+}
+
+/// The last part of a path. Windows accepts both kinds of slashes.
+pub(crate) fn last_part(path: &str, windows: bool) -> &str {
+    let slash = |c: char| c == '/' || windows && c == '\\';
+    path.trim_end_matches(slash)
+        .rsplit(slash)
+        .next()
+        .unwrap_or_default()
+}
+
 /// The file of a place such as `/h/.zshrc:3`.
 pub(crate) fn file_of(place: &str) -> &str {
     match place.rsplit_once(':') {
@@ -52,27 +72,34 @@ enum Action {
     PythonPackage(String),
 }
 
-fn action(finding: &Finding) -> Action {
+fn action(finding: &Finding, windows: bool) -> Action {
     let place = finding.place.clone();
     if let Some(pid) = place.strip_prefix("process ") {
         return Action::Kill(pid.to_string());
     }
-    let path = Path::new(&place);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if windows && Entry::parse(&place).is_some() {
+        return Action::Unload(place);
+    }
+    let name = last_part(&place, windows).to_string();
     let has_line = place
         .rsplit_once(':')
         .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    let service = place.contains("/LaunchAgents/") || place.contains("/systemd/user/");
-    if service {
+    let slashes = if windows {
+        place.replace('\\', "/")
+    } else {
+        place.clone()
+    };
+    let service = slashes.contains("/LaunchAgents/") || slashes.contains("/systemd/user/");
+    let startup = "/start menu/programs/startup/";
+    if windows && slashes.to_lowercase().contains(startup) {
+        // Windows starts whatever is in this folder, so the whole file is moved.
+        Action::Quarantine(file_of(&place).to_string())
+    } else if service && !windows {
         // A service that runs a worm is stopped and moved as a whole file.
-        let file = match place.rsplit_once(':') {
-            Some((file, _)) if has_line => file.to_string(),
-            _ => place,
-        };
-        Action::Unload(file)
+        Action::Unload(file_of(&place).to_string())
     } else if python::is_lockfile(&name) || python::installed(&name).is_some() {
         Action::PythonPackage(place)
-    } else if place.contains("/node_modules/")
+    } else if slashes.contains("/node_modules/")
         || lockfile::is_lockfile(&name)
         || name == "package.json"
     {
@@ -97,29 +124,37 @@ pub(crate) struct Steps {
 }
 
 /// Only known worm signs lead to a step, never items to review.
-pub(crate) fn steps(findings: &[Finding]) -> Steps {
+pub(crate) fn steps(findings: &[Finding], windows: bool) -> Steps {
     let mut steps = Steps::default();
     for finding in findings.iter().filter(|f| f.level == Level::Known) {
-        match action(finding) {
+        match action(finding, windows) {
             Action::Kill(pid) => steps.kill.push(pid),
             Action::Unload(path) if steps.unload.contains(&path) => {}
             Action::Unload(path) => {
                 steps.unload.push(path.clone());
-                steps.quarantine.push(path);
+                // A Windows entry is not a file.
+                if !windows {
+                    steps.quarantine.push(path);
+                }
             }
+            Action::Quarantine(path) if steps.quarantine.contains(&path) => {}
             Action::Quarantine(path) => steps.quarantine.push(path),
             Action::Edit(place) => steps.autostart.push(match place.strip_prefix("crontab:") {
                 Some(line) => format!("Run `crontab -e` and delete line {line}"),
-                None => format!("Remove the entry in {place:?}"),
+                None => format!("Remove the entry in {}", shown(&place)),
             }),
             Action::Package(place) => {
-                let item = format!("Remove the bad package, then delete node_modules: {place:?}");
+                let item = format!(
+                    "Remove the bad package, then delete node_modules: {}",
+                    shown(&place)
+                );
                 if !steps.by_hand.contains(&item) {
                     steps.by_hand.push(item);
                 }
             }
             Action::PythonPackage(place) => steps.by_hand.push(format!(
-                "Remove the bad package, then rebuild the Python environment: {place:?}"
+                "Remove the bad package, then rebuild the Python environment: {}",
+                shown(&place)
             )),
         }
     }
@@ -132,6 +167,16 @@ pub(crate) fn systemd_unit(path: &str) -> Option<&str> {
 }
 
 pub(crate) fn unload_text(path: &str) -> String {
+    match Entry::parse(path) {
+        Some(Entry::Task(name)) => {
+            return format!("schtasks /delete /tn {}", quote_powershell(name));
+        }
+        Some(Entry::Registry { key, name }) => {
+            let (key, name) = (quote_powershell(key), quote_powershell(name));
+            return format!("reg delete {key} /v {name}");
+        }
+        None => {}
+    }
     match systemd_unit(path) {
         Some(unit) => format!("systemctl --user disable --now {}", quote(unit)),
         None => format!("launchctl bootout \"gui/$(id -u)\" {}", quote(path)),
@@ -140,6 +185,10 @@ pub(crate) fn unload_text(path: &str) -> String {
 
 /// `credentials` are the kinds found by the inventory.
 pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
+    plan_for(findings, credentials, cfg!(windows))
+}
+
+fn plan_for(findings: &[Finding], credentials: &[&str], windows: bool) -> String {
     let known: Vec<&Finding> = findings
         .iter()
         .filter(|f| f.level == Level::Known)
@@ -161,9 +210,10 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
     let mut files: Vec<&str> = Vec::new();
     for finding in &known {
         let file = file_of(&finding.place);
-        if !file.starts_with("process ") && !files.contains(&file) {
+        let entry = windows && Entry::parse(&finding.place).is_some();
+        if !entry && !file.starts_with("process ") && !files.contains(&file) {
             files.push(file);
-            out.push_str(&format!("   - {file:?}\n"));
+            out.push_str(&format!("   - {}\n", shown(file)));
         }
     }
     if files.is_empty() {
@@ -176,25 +226,44 @@ pub fn plan(findings: &[Finding], credentials: &[&str]) -> String {
         kill,
         quarantine,
         by_hand,
-    } = steps(findings);
+    } = steps(findings, windows);
     out.push_str(
         "\n3. REMOVE THE WORM\n   Turn off what starts it first, so that nothing restarts.\n",
     );
     for item in &autostart {
         out.push_str(&format!("   - {item}\n"));
     }
+    if windows && !unload.is_empty() {
+        out.push_str(
+            "   These commands are for PowerShell and cannot be undone. `unworm respond --apply`\n   \
+             keeps a copy of each entry first.\n",
+        );
+    }
     for path in &unload {
         out.push_str(&format!("     {}\n", unload_text(path)));
     }
     for pid in &kill {
-        out.push_str(&format!("     kill {pid}\n"));
+        let command = if windows { "taskkill /f /pid" } else { "kill" };
+        out.push_str(&format!("     {command} {pid}\n"));
     }
     if !quarantine.is_empty() {
-        out.push_str(
-            "   Move files aside. Do not delete them.\n     mkdir -p ~/unworm-quarantine\n",
-        );
+        out.push_str("   Move files aside. Do not delete them.\n");
+        out.push_str(if windows {
+            "     mkdir ~\\unworm-quarantine\n"
+        } else {
+            "     mkdir -p ~/unworm-quarantine\n"
+        });
         for (number, path) in quarantine.iter().enumerate() {
-            let name = path.rsplit('/').next().unwrap_or_default();
+            let name = last_part(path, windows);
+            if windows {
+                // The added ending keeps a double click from running it.
+                out.push_str(&format!(
+                    "     Move-Item -LiteralPath {} (\"$HOME\\unworm-quarantine\\\" + {})\n",
+                    quote_powershell(&path.replace('/', "\\")),
+                    quote_powershell(&format!("{}-{name}.quarantined", number + 1)),
+                ));
+                continue;
+            }
             let target = quote(&format!("{}-{name}", number + 1));
             out.push_str(&format!(
                 "     mv {} ~/unworm-quarantine/{target}\n",
@@ -288,10 +357,43 @@ mod tests {
     #[test]
     fn a_service_file_is_handled_once_as_a_whole() {
         let path = "/h/.config/systemd/user/other.service";
-        let steps = steps(&[known(path), known(&format!("{path}:2"))]);
+        let steps = steps(&[known(path), known(&format!("{path}:2"))], false);
         assert_eq!(steps.unload, [path]);
         assert_eq!(steps.quarantine, [path]);
         assert!(steps.autostart.is_empty());
+    }
+
+    #[test]
+    fn a_windows_plan_uses_windows_commands() {
+        let run = r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
+        let startup = r"C:\Users\a\AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup";
+        let findings = [
+            known("process 42"),
+            known(&format!("{run}\\miasma-monitor")),
+            known("scheduled task \\x\u{2019}; calc; '"),
+            known(r"C:\Users\a\.config/gh-token-monitor"),
+            known(&format!(r"{startup}\go.cmd:1")),
+            known(&format!(r"{startup}\go.cmd:4")),
+            known(r"C:\code\app\node_modules\bad\setup_bun.js"),
+            known(r"C:\Users\a\Documents\WindowsPowerShell\profile.ps1:3"),
+        ];
+        let text = plan_for(&findings, &[], true);
+        for part in [
+            r"Run' /v 'miasma-monitor'",
+            // A name cannot end the quoted text and add a command.
+            "schtasks /delete /tn '\\x\u{2019}\u{2019}; calc; '''",
+            "taskkill /f /pid 42",
+            r"-LiteralPath 'C:\Users\a\.config\gh-token-monitor' (",
+            "'1-gh-token-monitor.quarantined'",
+            "'2-go.cmd.quarantined'",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(!text.contains("launchctl") && !text.contains("systemctl"));
+        let steps = steps(&findings, true);
+        assert_eq!(steps.quarantine.len(), 2);
+        assert_eq!((steps.unload.len(), steps.by_hand.len()), (2, 1));
+        assert_eq!(steps.autostart.len(), 1);
     }
 
     #[test]

@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::check::{is_worm_process, Finding, Level};
-use crate::respond::{file_of, steps, systemd_unit, unload_text};
-use crate::{clean, system};
+use crate::respond::{file_of, last_part, steps, systemd_unit, unload_text};
+use crate::windows::Entry;
+use crate::{clean, shown, system};
 
 const MANIFEST: &str = "manifest.json";
 
@@ -72,6 +73,10 @@ fn copy(from: &Path, to: &Path, name: &str, sums: &mut String) -> io::Result<()>
                 return Err(io::Error::other("a file changed while it was being copied"));
             }
         }
+        #[cfg(not(unix))]
+        if !fs::symlink_metadata(from)?.is_file() {
+            return Err(io::Error::other("a file changed while it was being copied"));
+        }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         // Not executable, readable only by this user.
@@ -89,10 +94,17 @@ fn copy(from: &Path, to: &Path, name: &str, sums: &mut String) -> io::Result<()>
 }
 
 fn file_name(path: &str) -> &str {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
+    last_part(path, cfg!(windows))
+}
+
+/// On Windows a double click runs a script, whatever its folder. A file with
+/// this ending is not run.
+fn harmless(name: String, path: &str, ending: &str) -> String {
+    if cfg!(windows) && Path::new(path).is_file() {
+        format!("{name}.{ending}")
+    } else {
+        name
+    }
 }
 
 impl<R: BufRead, W: Write> Session<R, W> {
@@ -130,7 +142,7 @@ impl<R: BufRead, W: Write> Session<R, W> {
     /// `live` is false for another home folder: the services and processes of
     /// this machine do not belong to it, so they are left alone.
     pub fn apply(&mut self, findings: &[Finding], home: &Path, live: bool) -> io::Result<()> {
-        let steps = steps(findings);
+        let steps = steps(findings, cfg!(windows));
         writeln!(
             self.output,
             "\nAPPLY\nAnswer y to do a step. Anything else skips it."
@@ -154,17 +166,18 @@ impl<R: BufRead, W: Write> Session<R, W> {
         if !evidence.is_empty() {
             let dir = unused(home, "evidence", stamp);
             for place in &evidence {
-                writeln!(self.output, "  {place:?}")?;
+                writeln!(self.output, "  {}", shown(place))?;
             }
-            if self.ask(&format!("Copy these to {dir:?}?"))? {
+            if self.ask(&format!("Copy these to {}?", shown(&dir)))? {
                 let result = save_evidence(&evidence, &dir);
                 let failed = result.is_err();
                 self.done(
                     result
                         .map(|()| {
                             format!(
-                                "evidence saved in {dir:?}. It can contain live secrets: keep it \
-                                 private, and delete it once you no longer need it"
+                                "evidence saved in {}. It can contain live secrets: keep it \
+                                 private, and delete it once you no longer need it",
+                                shown(&dir)
                             )
                         })
                         .map_err(|e| format!("could not save all evidence: {e}")),
@@ -188,8 +201,17 @@ impl<R: BufRead, W: Write> Session<R, W> {
                 return Ok(());
             }
         }
+        let dir = unused(home, "quarantine", stamp);
+        let mut moved: Vec<Value> = Vec::new();
         if live {
             for path in &steps.unload {
+                if let Some(entry) = Entry::parse(path).filter(|_| cfg!(windows)) {
+                    if self.ask(&format!("Keep a copy of this and remove it? {path}"))? {
+                        let result = take_out(&entry, &dir, &mut moved);
+                        self.done(result)?;
+                    }
+                    continue;
+                }
                 if self.ask(&format!("Run {}?", unload_text(path)))? {
                     let result = unload(path);
                     self.done(result)?;
@@ -203,16 +225,14 @@ impl<R: BufRead, W: Write> Session<R, W> {
             }
         }
 
-        let dir = unused(home, "quarantine", stamp);
-        let mut moved: Vec<Value> = Vec::new();
         for path in &steps.quarantine {
-            if self.ask(&format!("Move {path:?} aside?"))? {
+            if self.ask(&format!("Move {} aside?", shown(path)))? {
                 let result = quarantine(path, &dir, &mut moved);
                 self.done(result.map_err(|e| format!("not moved: {e}")))?;
             }
         }
         if !moved.is_empty() {
-            writeln!(self.output, "To put files back: unworm undo {dir:?}")?;
+            writeln!(self.output, "To undo this: unworm undo {}", shown(&dir))?;
         }
         for item in &steps.by_hand {
             writeln!(self.output, "Still to do by hand: {item}")?;
@@ -228,29 +248,61 @@ impl<R: BufRead, W: Write> Session<R, W> {
         let text = fs::read_to_string(dir.join(MANIFEST))?;
         let manifest: Vec<Value> = serde_json::from_str(&text)?;
         for entry in &manifest {
+            if let Some(place) = entry["entry"].as_str() {
+                self.put_back(place, entry)?;
+                continue;
+            }
             let (Some(name), Some(original)) = (entry["name"].as_str(), entry["from"].as_str())
             else {
                 return Err(io::Error::other("the manifest is damaged"));
             };
             // The name must stay inside the quarantine folder.
-            if name != file_name(name) || matches!(name, "" | "." | "..") {
+            let drive = cfg!(windows) && name.contains(':');
+            if drive || name != file_name(name) || matches!(name, "" | "." | "..") {
                 return Err(io::Error::other("the manifest is damaged"));
             }
             let stored = dir.join(name);
             if fs::symlink_metadata(&stored).is_err() {
-                writeln!(self.output, "  Already gone from quarantine: {original:?}")?;
+                writeln!(
+                    self.output,
+                    "  Already gone from quarantine: {}",
+                    shown(original)
+                )?;
                 continue;
             }
-            if self.ask(&format!("Put back {original:?}? It is part of a worm."))? {
+            if self.ask(&format!(
+                "Put back {}? It is part of a worm.",
+                shown(original)
+            ))? {
                 let result = if fs::symlink_metadata(original).is_ok() {
-                    Err(format!("{original:?} already exists"))
+                    Err(format!("{} already exists", shown(original)))
                 } else {
                     fs::rename(&stored, original)
-                        .map(|()| format!("{original:?} is back"))
+                        .map(|()| format!("{} is back", shown(original)))
                         .map_err(|e| e.to_string())
                 };
                 self.done(result)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Put a registry entry or scheduled task back.
+    fn put_back(&mut self, place: &str, saved: &Value) -> io::Result<()> {
+        // Only the kinds of entries that apply takes out are accepted.
+        let (Some(entry), Some(kind), Some(data)) = (
+            Entry::parse(place),
+            saved["kind"].as_str(),
+            saved["data"].as_str(),
+        ) else {
+            return Err(io::Error::other("the manifest is damaged"));
+        };
+        if !cfg!(windows) {
+            return Err(io::Error::other("this quarantine folder is from Windows"));
+        }
+        if self.ask(&format!("Put back {place}? It is part of a worm."))? {
+            let result = entry.restore(kind, data);
+            self.done(result.map(|()| "it is back".to_string()))?;
         }
         Ok(())
     }
@@ -262,6 +314,7 @@ fn save_evidence(places: &[&str], dir: &Path) -> io::Result<()> {
     let mut sources = String::new();
     for (number, place) in places.iter().enumerate() {
         let name = format!("{}-{}", number + 1, file_name(place));
+        let name = harmless(name, place, "evidence");
         sources.push_str(&format!("{name:?} from {place:?}\n"));
         copy(Path::new(place), &dir.join(&name), &name, &mut sums)?;
     }
@@ -269,22 +322,41 @@ fn save_evidence(places: &[&str], dir: &Path) -> io::Result<()> {
     fs::write(dir.join("SHA256SUMS"), sums)
 }
 
-fn quarantine(path: &str, dir: &Path, moved: &mut Vec<Value>) -> io::Result<String> {
-    // Check first, so that a vanished file leaves no entry behind.
-    fs::symlink_metadata(path)?;
+/// Note something in the manifest before it is touched, so that an interrupted
+/// run can still be undone.
+fn note(entry: Value, dir: &Path, moved: &mut Vec<Value>) -> io::Result<()> {
     if moved.is_empty() && !dir.exists() {
         private_dir(dir)?;
     }
+    moved.push(entry);
+    let text = serde_json::to_string_pretty(moved).map_err(io::Error::other)?;
+    fs::write(dir.join(MANIFEST), text)
+}
+
+fn quarantine(path: &str, dir: &Path, moved: &mut Vec<Value>) -> io::Result<String> {
+    // Check first, so that a vanished file leaves no entry behind.
+    fs::symlink_metadata(path)?;
     let name = format!("{}-{}", moved.len() + 1, file_name(path));
+    let name = harmless(name, path, "quarantined");
     let from: PathBuf = std::path::absolute(path)?;
-    moved.push(json!({ "name": name, "from": from.to_string_lossy() }));
-    // Written before the move, so an interrupted run can still be undone.
-    fs::write(
-        dir.join(MANIFEST),
-        serde_json::to_string_pretty(moved).map_err(io::Error::other)?,
-    )?;
+    let entry = json!({ "name": name, "from": from.to_string_lossy() });
+    note(entry, dir, moved)?;
     fs::rename(path, dir.join(&name))?;
-    Ok(format!("moved to {:?}", dir.join(&name)))
+    Ok(format!("moved to {}", shown(dir.join(&name))))
+}
+
+/// Remove a Windows registry entry or scheduled task, after saving it.
+fn take_out(entry: &Entry, dir: &Path, moved: &mut Vec<Value>) -> Result<String, String> {
+    let saved = entry.save()?;
+    note(saved, dir, moved).map_err(|e| format!("no copy could be saved: {e}"))?;
+    if let Err(reason) = entry.remove() {
+        // It is still in place, so there is nothing to put back.
+        moved.pop();
+        let text = serde_json::to_string_pretty(moved).unwrap_or_default();
+        let _ = fs::write(dir.join(MANIFEST), text);
+        return Err(reason);
+    }
+    Ok("removed, and a copy is in the quarantine folder".to_string())
 }
 
 fn run(command: &mut Command) -> Result<String, String> {
@@ -314,14 +386,20 @@ fn kill(pid: &str) -> Result<String, String> {
     if !running()? {
         return Ok("it had already stopped".to_string());
     }
-    run(system("kill").arg(pid))?;
+    if cfg!(windows) {
+        run(system("taskkill.exe").args(["/f", "/pid", pid]))?;
+    } else {
+        run(system("kill").arg(pid))?;
+    }
     for _ in 0..20 {
         if !running()? {
             return Ok("process stopped".to_string());
         }
         sleep(Duration::from_millis(100));
     }
-    Err(format!(
-        "it is still running, try `kill -9 {pid}` in another terminal"
-    ))
+    Err(if cfg!(windows) {
+        "it is still running, try again in a terminal opened as administrator".to_string()
+    } else {
+        format!("it is still running, try `kill -9 {pid}` in another terminal")
+    })
 }

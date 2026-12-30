@@ -53,13 +53,18 @@ Read the plan that `unworm respond` prints before you use `--apply`.
 
 ## Windows
 
-`inventory`, `check`, `baseline` and `audit` work on Windows 10 (version 2004) and
-later. `decoy`, `respond` and `undo` do not yet: they say so and change nothing.
+Everything except `decoy` works on Windows 10 (version 2004) and later. `decoy` says
+so and changes nothing.
 
 - `inventory` also names developer logins in Windows Credential Manager. It does not
   check which files other users can read.
 - `check` and `baseline` look at startup folders, registry Run entries, scheduled
   tasks and PowerShell profiles.
+- `respond --apply` also takes a worm's registry entries and scheduled tasks out. It
+  saves a copy of each one first, and `undo` puts them back. Entries for all users
+  need a terminal opened as administrator.
+- Files that it moves aside get the ending `.quarantined`, so that a double click
+  does not run them.
 
 ## `unworm inventory`
 

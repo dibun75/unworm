@@ -12,6 +12,7 @@ mod lockfile;
 mod python;
 pub mod respond;
 pub mod verify;
+mod windows;
 
 use std::fs::{self, Metadata};
 use std::io;

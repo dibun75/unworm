@@ -40,7 +40,7 @@ decoy      Shows where fake keys would fit. With --apply it places them, and che
 respond    Runs the check, then prints a step-by-step plan in a safe order.
            With --apply it also does the evidence, stop and move-aside steps,
            asking before each one.
-undo       Puts back the files that respond --apply moved aside.
+undo       Puts back what respond --apply moved aside.
 audit      Lists what was done in your name on GitHub or npm since that day.
            Sends read-only requests through your own gh and npm logins.
 
@@ -58,7 +58,7 @@ Options:
   -h, --help        Show this help
   -V, --version     Show the version
 
-On Windows, decoy, respond and undo are not supported yet.
+On Windows, decoy is not supported yet.
 
 Exit codes: 0 finished, 1 something could not be checked, 2 wrong usage,
 3 found something";
@@ -163,11 +163,11 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if cfg!(windows) && matches!(command.as_deref(), Some("decoy" | "respond" | "undo")) {
+    if cfg!(windows) && command.as_deref() == Some("decoy") {
         // Windows may stop recording when files are read, so a decoy that looks
         // untouched would prove nothing.
         eprintln!(
-            "unworm: decoy, respond and undo are not supported on Windows yet. Nothing was changed.\n\
+            "unworm: decoy is not supported on Windows yet. Nothing was changed.\n\
              Use `unworm check` to look for worm signs."
         );
         return ExitCode::from(2);
@@ -637,10 +637,10 @@ fn run_respond(options: &Options) -> ExitCode {
         println!("This plan leaves out items to review. Run unworm check to see them.");
     }
     for (place, why) in &report.errors {
-        eprintln!("could not check {place:?}: {why}");
+        eprintln!("could not check {}: {why}", shown(place));
     }
     for (path, kind) in &inventory.errors {
-        eprintln!("could not check {path:?}: {kind}");
+        eprintln!("could not check {}: {kind}", shown(path));
     }
     if let Some(why) = &ambient.not_checked {
         println!("\nNot checked: the system keychain or keyring ({why}).");
