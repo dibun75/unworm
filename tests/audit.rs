@@ -29,6 +29,11 @@ case "$path" in
   repos/me/app/hooks*) echo '[{"created_at":"2026-12-12T00:00:00Z",
      "config":{"url":"https://x.invalid/FAKE-SECRET-VALUE"}}]' ;;
   repos/me/app/actions/runners*) echo '{"runners":[{"name":"SHA1HULUD"}]}' ;;
+  search/commits*user:me*) echo '{"items":[
+    {"sha":"1234567890","repository":{"full_name":"me/x"},
+     "commit":{"message":"DontRevokeOrItGoesBoom:FAKE-SECRET-VALUE","committer":{"date":"2026-12-07T00:00:00Z"}}},
+    {"sha":"7654321000","repository":{"full_name":"me/notes"},
+     "commit":{"message":"Write about DontRevokeOrItGoesBoom","committer":{"date":"2026-12-07T00:00:00Z"}}}]}' ;;
   *) echo '[]' ;;
 esac
 "#;
@@ -58,10 +63,11 @@ fn lists_activity_using_only_get_requests() {
         "workflow changed in me/app by unknown, commit abcdef0",
         "webhook added to me/app",
         "\"SHA1HULUD\" is registered",
+        "commit 1234567 in me/x holds a stolen token",
     ] {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
-    for unexpected in ["old key", "me/before", "FAKE-SECRET-VALUE"] {
+    for unexpected in ["old key", "me/before", "FAKE-SECRET-VALUE", "me/notes"] {
         assert!(!text.contains(unexpected), "{unexpected}\n{text}");
     }
     assert!(errors.contains("GPG keys") && !errors.contains("older activity"));

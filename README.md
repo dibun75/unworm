@@ -41,11 +41,12 @@ disconnected and copy the `unworm` program over from a clean one.
 | Linux on ARM (Alpine, Debian 13) and Intel (Debian 13) | Tested in virtual machines, including stopping systemd services |
 | Windows 11 on Intel or AMD | Partly supported, see [Windows](#windows). Tested on one real PC |
 
-The automated tests for 0.4.0 pass on macOS on Apple silicon, on Ubuntu 24.04 and
+The automated tests for 0.4.0 passed on macOS on Apple silicon, on Ubuntu 24.04 and
 Alpine on Intel, and on Ubuntu 24.04 on an emulated ARM processor. They have not been
 run on Windows, where the commands were tried by hand. The Linux tests in the table
 were done with earlier versions, on Intel in an emulated machine. Desktop keyrings
-were tested on Debian 13 on ARM and Ubuntu 24.04 on Intel.
+were tested on Debian 13 on ARM and Ubuntu 24.04 on Intel. For 0.4.1, which adds the signs
+of AI Hulud, the tests were run on Linux on Intel only.
 
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
@@ -97,8 +98,8 @@ never reads the tokens. If you think a machine is infected, do not use
 
 ## `unworm check`
 
-Looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma, ChainDrop and
-DirtyBlanket, and for things that run automatically: shell files, LaunchAgents, systemd user
+Looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma, ChainDrop,
+DirtyBlanket and AI Hulud, and for things that run automatically: shell files, LaunchAgents, systemd user
 units, crontab, git hooks, and Claude Code, Gemini CLI, Cursor and VS Code
 project settings.
 
@@ -206,7 +207,9 @@ unworm audit --npm --since 2026-12-01
 
 Lists what was done in your name on GitHub since that day: new repositories,
 keys, collaborators, releases, webhooks and runners, pushes, and changes to
-workflows. You decide what you recognise.
+workflows. You decide what you recognise. It also searches your commits, of any
+date, for the marker that AI Hulud puts in front of a stolen token. GitHub only
+searches default branches.
 
 `--npm` lists versions published of every package you can publish, whether they
 run code when installed, and new access tokens. It runs your own `npm` command.

@@ -3,7 +3,7 @@
 //! Every request is a GET made by the GitHub CLI (`gh`) with its own login, so
 //! this program never reads the token.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,7 +51,12 @@ pub fn is_date(text: &str) -> bool {
 fn worm_name(text: &str) -> bool {
     let text = text.to_lowercase();
     text.contains("shai-hulud") || text.contains("sha1-hulud") || text.contains("sha1hulud")
+        // The description that AI Hulud gives its repositories.
+        || text.contains("abra teams live")
 }
+
+/// AI Hulud publishes a stolen token, encrypted, in a commit message after this.
+const TOKEN_MARKER: &str = "DontRevokeOrItGoesBoom";
 
 /// `gh api` for a read-only request to github.com, without any side requests.
 pub(crate) fn gh() -> Command {
@@ -132,6 +137,7 @@ impl Audit {
         audit.keys(since);
         audit.events(since);
         audit.repositories(since);
+        audit.marked_commits();
         audit.sort();
         Ok(audit)
     }
@@ -267,6 +273,31 @@ impl Audit {
         for part in parts {
             self.entries.extend(part.entries);
             self.errors.extend(part.errors);
+        }
+    }
+
+    /// Commits that carry a stolen token, of any date. The message is never shown.
+    fn marked_commits(&mut self) {
+        let mut seen = BTreeSet::new();
+        for whose in ["user", "author"] {
+            let path = format!(
+                "search/commits?q={TOKEN_MARKER}+{whose}:{}&per_page=100",
+                self.login
+            );
+            for page in self.list("commits with a stolen token", &path) {
+                for item in page["items"].as_array().into_iter().flatten() {
+                    let sha = text(item, "sha");
+                    let message = text(&item["commit"], "message");
+                    if !message.starts_with(TOKEN_MARKER) || !seen.insert(sha.to_string()) {
+                        continue;
+                    }
+                    let repo = text(&item["repository"], "full_name");
+                    let time = text(&item["commit"]["committer"], "date");
+                    let short = sha.get(..7).unwrap_or(sha);
+                    let line = format!("commit {short} in {repo} holds a stolen token, encrypted");
+                    self.add(Level::Known, time, line);
+                }
+            }
         }
     }
 

@@ -100,6 +100,7 @@ const HOME_ARTEFACTS: &[(&str, &str)] = &[
         "Mini Shai-Hulud background service",
     ),
     (".config/.miasma", "Miasma's own folder"),
+    (".cheopis", "AI Hulud's own folder"),
     (
         ".config/systemd/user/miasma-monitor.service",
         "Miasma background service",
@@ -192,7 +193,18 @@ const KNOWN_NAMES: &[&str] = &[
     "systemd-fontrenderd",
     "hellscripter/install-scripts",
     "NodeJS/sync.js",
+    ".cheopis/",
 ];
+
+/// GitHub Actions that AI Hulud adds to workflows, from an account it controls.
+/// The names are plain enough that others could use them.
+const WORM_ACTIONS: &[&str] = &[
+    "/deploy-pipeline-action@",
+    "/deploy-hook-action@",
+    "/deploy-utils-action@",
+];
+/// Secrets that AI Hulud hands to its action.
+const WORM_ACTION_SECRETS: &[&str] = &["OPS_GITHUB_TOKEN", "DEPLOY_PAT"];
 
 const SHELL_FILES: &[&str] = &[
     ".zshrc",
@@ -1105,6 +1117,10 @@ impl Report {
                 self.scan_hooks(&path, tool, true);
             } else if name.ends_with(".mdc") {
                 self.scan_script_file(&path);
+            } else if name.ends_with(".yml") || name.ends_with(".yaml") {
+                if dir.ends_with(".github/workflows") {
+                    self.scan_workflow(&path);
+                }
             } else if name == "binding.gyp" {
                 self.scan_binding(&path);
             } else if path.ends_with(".vscode/tasks.json") {
@@ -1150,6 +1166,25 @@ impl Report {
                     self.add(Level::Review, &place, reason);
                 }
             }
+        }
+    }
+
+    /// The place has a line number, because a workflow is the user's own file: the
+    /// step has to be removed, not the file.
+    fn scan_workflow(&mut self, path: &Path) {
+        let Some(text) = self.read(path) else { return };
+        let secrets = WORM_ACTION_SECRETS.iter().all(|s| text.contains(s));
+        for (number, line) in text.lines().enumerate() {
+            let step = line.trim_start().trim_start_matches("- ").trim_start();
+            if !step.starts_with("uses:") || !WORM_ACTIONS.iter().any(|a| step.contains(a)) {
+                continue;
+            }
+            let (level, reason) = if secrets {
+                (Level::Known, "passes secrets to an action, like AI Hulud")
+            } else {
+                (Level::Review, "uses an action named like AI Hulud's")
+            };
+            self.add(level, format!("{}:{}", path.display(), number + 1), reason);
         }
     }
 
