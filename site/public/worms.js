@@ -99,6 +99,20 @@ const shapes = {
       }
     }
   },
+  // A worm between the curly braces of a settings file.
+  braces(dot, t) {
+    for (const side of [-1, 1]) {
+      const brace = (u) => {
+        const v = u * 2 - 1, a = Math.abs(v);
+        const hook = 0.2 * Math.max(0, (a - 0.82) / 0.18) ** 2;
+        const point = 0.2 * Math.max(0, 1 - a / 0.2) ** 2;
+        return [side * (0.82 - hook + point), v * 0.85];
+      };
+      tube(dot, brace, () => 0.055, 70, 12);
+    }
+    const curve = (u) => [-0.52 + u * 1.04, Math.sin(u * 8 - t * 1.8) * (0.3 - u * 0.1)];
+    tube(dot, curve, (u) => 0.13 * Math.sqrt(Math.sin(Math.PI * Math.min(0.94, 0.08 + u * 0.88))), 60, 24);
+  },
 };
 
 // Copies fill the loop. Only the first set is read aloud.
