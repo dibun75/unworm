@@ -1,6 +1,6 @@
 {
   "name": "@dibun/unworm",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Local-only incident kit for developer machines hit by credential-stealing supply-chain worms. Finds credentials and worm traces, and guides a safe response.",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/dibun75/unworm.git" },
