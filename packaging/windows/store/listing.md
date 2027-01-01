@@ -10,7 +10,7 @@ Some npm and Python packages carry worms that steal developer keys and spread in
 
 WHAT IT DOES
 • unworm inventory lists the places where developer credentials are usually kept: npm, GitHub CLI, AWS, SSH keys, .env files, Windows Credential Manager and more. It never opens a credential file.
-• unworm check looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma, ChainDrop and DirtyBlanket. It also looks at what starts by itself: startup folders, registry Run entries, scheduled tasks, PowerShell profiles, git hooks, and project settings for Claude Code, Gemini CLI, Cursor and VS Code.
+• unworm check looks for published signs of Shai-Hulud, Mini Shai-Hulud, Miasma, ChainDrop, DirtyBlanket and AI Hulud. It also looks at what starts by itself: startup folders, registry Run entries, scheduled tasks, PowerShell profiles, git hooks, and project settings for Claude Code, Gemini CLI, Cursor and VS Code.
 • unworm baseline saves a list of what starts by itself while your PC is healthy. Later checks show what is new or changed.
 • unworm audit lists what was done in your name on GitHub and npm since a date you choose, so you can spot changes you don't recognise. It uses the gh and npm commands you are already signed in to.
 
@@ -34,7 +34,7 @@ Source code and full guide: https://unworm.dev
 ## Product features
 
 - Lists where developer credentials are kept, without opening the files
-- Looks for published signs of five worm families
+- Looks for published signs of six worm families
 - Checks startup folders, registry Run entries and scheduled tasks
 - Shows what is new since a list you saved while the PC was healthy
 - Lists recent changes in your GitHub and npm accounts
