@@ -47,8 +47,8 @@ run on Windows, where the commands were tried by hand. The Linux tests in the ta
 were done with earlier versions, on Intel in an emulated machine. Desktop keyrings
 were tested on Debian 13 on ARM and Ubuntu 24.04 on Intel. For 0.4.1, which adds the signs
 of AI Hulud, the tests were run on Linux on Intel only. For 0.5.0, which brings `respond
---apply` and `undo` to Windows, they were run on macOS on Apple silicon, and the two
-commands were tried on a Windows 11 PC with harmless leftovers.
+--apply` and `undo` to Windows, they passed on macOS on Apple silicon and Ubuntu 24.04 on
+Intel, and the two commands were tried on a Windows 11 PC with harmless leftovers.
 
 This is an early version, tested only against harmless imitations of the worms.
 Read the plan that `unworm respond` prints before you use `--apply`.
